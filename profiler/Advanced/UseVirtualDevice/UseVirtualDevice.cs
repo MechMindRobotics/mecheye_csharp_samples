@@ -45,18 +45,30 @@ class UseVirtualDevice
     {
         var currentUserSet = profiler.CurrentUserSet();
 
-        int dataPoints = 0;
-        // Get the number of data points in each profile
-        Utils.ShowError(currentUserSet.GetIntValue(MMind.Eye.ScanSettings.DataPointsPerProfile.Name, ref dataPoints));
-        int captureLineCount = 0;
-        // Get the current value of the "Scan Line Count" parameter
-        currentUserSet.GetIntValue(MMind.Eye.ScanSettings.ScanLineCount.Name, ref captureLineCount);
+        var profilerType = new ProfilerType();
+        var status = profiler.GetVirtualProfilerType(ref profilerType);
+        if (!status.IsOK())
+        {
+            Utils.ShowError(status);
+            return false;
+        }
+        if (!Utils.TryGetProfilerDimensions(currentUserSet, profilerType, out int dataPoints, out int captureLineCount))
+            return false;
 
         // Define a ProfileBatch object to store the profile data
         var totalBatch = new ProfileBatch((ulong)dataPoints);
 
         // Acquire data without using callback
-        var status = profiler.StartAcquisition();
+        if (Utils.IsAioProfiler(profilerType))
+        {
+            status = currentUserSet.SetEnumValue("WorkMode", "ScanMode");
+            if (!status.IsOK())
+            {
+                Utils.ShowError(status);
+                return false;
+            }
+        }
+        status = profiler.StartAcquisition();
         if (!status.IsOK())
         {
             Utils.ShowError(status);
@@ -97,20 +109,33 @@ class UseVirtualDevice
     {
         var currentUserSet = profiler.CurrentUserSet();
 
-        int dataPoints = 0;
-        // Get the number of data points in each profile
-        Utils.ShowError(currentUserSet.GetIntValue(MMind.Eye.ScanSettings.DataPointsPerProfile.Name, ref dataPoints));
-        int captureLineCount = 0;
-        // Get the current value of the "Scan Line Count" parameter
-        currentUserSet.GetIntValue(MMind.Eye.ScanSettings.ScanLineCount.Name, ref captureLineCount);
+        var profilerType = new ProfilerType();
+        var status = profiler.GetVirtualProfilerType(ref profilerType);
+        if (!status.IsOK())
+        {
+            Utils.ShowError(status);
+            return false;
+        }
+        if (!Utils.TryGetProfilerDimensions(currentUserSet, profilerType, out int dataPoints, out int captureLineCount))
+            return false;
 
         // Define a object of ProfileBatch to accommodate profile data
         var profileBatch = new ProfileBatch((ulong)dataPoints);
 
+        if (Utils.IsAioProfiler(profilerType))
+        {
+            status = currentUserSet.SetEnumValue("WorkMode", "ScanMode");
+            if (!status.IsOK())
+            {
+                Utils.ShowError(status);
+                return false;
+            }
+        }
+
         // Acquire data with the callback function
         GCHandle handle = GCHandle.Alloc(profileBatch);
         IntPtr param = (IntPtr)handle;
-        var status = profiler.RegisterAcquisitionCallback(CallbackFunc, param);
+        status = profiler.RegisterAcquisitionCallback(CallbackFunc, param);
         if (!status.IsOK())
         {
             Utils.ShowError(status);
@@ -162,21 +187,49 @@ class UseVirtualDevice
         {
             // Please ensure that the file name is encoded in UTF-8 format. 
             var profiler = new VirtualProfiler("test.mraw");
-            if (!AcquireProfileDataWithoutCallback(ref profiler))
+            using (profiler)
             {
-                Console.WriteLine("Failed to acquire profile data. Press any key to exit ...");
+
+                var profilerType = new ProfilerType();
+                var status = profiler.GetVirtualProfilerType(ref profilerType);
+                if (!status.IsOK())
+                {
+                    Utils.ShowError(status);
+                    Console.WriteLine("Failed to get virtual profiler type. Press any key to exit ...");
+                    Console.ReadKey();
+                    return -1;
+                }
+
+                if (Utils.IsSplitProfiler(profilerType))
+                {
+                    // Split-type profiler: acquire profile data without using callback (retrieve)
+                    if (!AcquireProfileDataWithoutCallback(ref profiler))
+                    {
+                        Console.WriteLine("Failed to acquire profile data. Press any key to exit ...");
+                        Console.ReadKey();
+                        return -1;
+                    }
+                    // if (!AcquireProfileDataWithCallback(ref profiler))
+                    // {
+                    //     Console.WriteLine("Failed to acquire profile data. Press any key to exit ...");
+                    //     Console.ReadKey();
+                    //     return -1;
+                    // }
+                }
+                else
+                {
+                    // AIO profiler: acquire the profile data using the callback function
+                    if (!AcquireProfileDataWithCallback(ref profiler))
+                    {
+                        Console.WriteLine("Failed to acquire profile data. Press any key to exit ...");
+                        Console.ReadKey();
+                        return -1;
+                    }
+                }
+                Console.WriteLine("Press any key to exit ...");
                 Console.ReadKey();
-                return -1;
+                return 0;
             }
-            // if (!AcquireProfileDataWithCallback(ref profiler))
-            // {
-            //     Console.WriteLine("Failed to acquire profile data. Press any key to exit ...");
-            //     Console.ReadKey();
-            //     return -1;
-            // }
-            Console.WriteLine("Press any key to exit ...");
-            Console.ReadKey();
-            return 0;
         }
         catch (Exception e)
         {

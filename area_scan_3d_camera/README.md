@@ -4,6 +4,39 @@ This documentation provides descriptions of Mech-Eye API C# samples for Mech-Eye
 
 If you have any questions or have anything to share, feel free to post on the [Mech-Mind Online Community](https://community.mech-mind.com/). The community also contains a [specific category for development with Mech-Eye SDK](https://community.mech-mind.com/c/mech-eye-sdk-development/19).
 
+## Camera Lifetime
+
+Since SDK 2.7.0, `Camera` implements `IDisposable`. Always release an owned camera with `using` or `Dispose()` before the application exits, including on connection failure, early return, or an exception.
+
+`Disconnect()` closes the connection; it does not destroy the native camera object. `Dispose()` releases the native object and its owned resources. Do not rely on garbage collection or the finalizer to complete this cleanup at application exit.
+
+Multi-device connection helpers own devices until they return: failed connections are disposed immediately, and an exception rolls back all devices not yet returned. The caller owns and must dispose every device in the returned list.
+
+```csharp
+using (var camera = new Camera())
+{
+    try
+    {
+        var status = camera.Connect("192.168.1.100", 10000);
+        if (!status.IsOK())
+        {
+            Utils.ShowError(status);
+            return;
+        }
+
+        // Use the camera here.
+    }
+    finally
+    {
+        camera.Disconnect();
+    }
+} // Dispose runs here, including when the code returns or throws.
+```
+
+Before disposing a camera, finish the work that uses it, including any application tasks and callbacks. Do not use the camera after disposal. For multiple cameras, release every owned camera in a `finally` block and wait for asynchronous work before leaving the application entry point.
+
+The samples keep the camera variable outside `using (camera)` where helper methods require a `ref Camera` argument; the `using` block still releases that same camera on exit.
+
 ## Sample List
 
 Samples are divided into the following categories: **Basic**, **Advanced**, and **Util**.
@@ -32,6 +65,10 @@ The samples marked with `(OpenCV)` require [Emgu.CV.runtime.windows](https://www
   * [SaveVirtualDevice](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/area_scan_3d_camera/Basic/SaveVirtualDevice)  
     Save the data acquired by the camera as a virtual device file.
 * **Advanced**
+  * [PartitionRoi](Advanced/PartitionRoi/README.md)
+    Query Partition Projection support, configure a rectangular or polygonal ROI, and capture 3D using a single partition switch.
+  * [AutoTuning](Advanced/AutoTuning/README.md)
+    Run full auto tuning or exposure-only tuning, report the active parameter group, export all user sets to JSON, then capture a 3D frame. Tuning applies and persists the result. Requires a matching SDK and firmware that support the requested workflow. Turn off Partition Projection (`Scan3DPartitionProjection`) first; auto tuning is unavailable while it is active.
   * [CaptureDepthSource2DImage](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/area_scan_3d_camera/Advanced/CaptureDepthSource2DImage) `(OpenCV)`
     Obtain and save the 2D image from the depth source camera.
     > Note: This sample is only applicable to camera models that provide the depth-source 2D image, such as Mech-Eye ULTRA M.
@@ -47,6 +84,8 @@ The samples marked with `(OpenCV)` require [Emgu.CV.runtime.windows](https://www
     Warm up the device.
   * [Mapping2DImageToDepthMap](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/area_scan_3d_camera/Advanced/Mapping2DImageToDepthMap)  
     Generate untextured and textured point clouds from a masked 2D image and a depth map.
+  * [AlignDepthMapWithColorImage](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/area_scan_3d_camera/Advanced/AlignDepthMapWithColorImage)
+    Register a depth map to the texture image plane and generate a texture-organized point cloud.
   * [RenderDepthMap](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/area_scan_3d_camera/Advanced/RenderDepthMap) `(OpenCV)`  
     Obtain and save the depth map rendered with the jet color scheme.
   * [TransformPointCloud](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/area_scan_3d_camera/Advanced/TransformPointCloud)  
@@ -61,6 +100,8 @@ The samples marked with `(OpenCV)` require [Emgu.CV.runtime.windows](https://www
     Obtain and save the 2D images from both 2D cameras.
     > Note: This sample is only applicable to the following models: Deep, Laser L Enhanced, PRO XS, PRO XS-GL, LSR L, LSR L-GL, LSR S, LSR S-GL, DEEP, and DEEP-GL.
 * **Util**
+  * [ConfigureApiLogging](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/area_scan_3d_camera/Util/ConfigureApiLogging)
+    Set the API runtime data root, export the generated API logs, and query the log persistence status.
   * [GetCameraIntrinsics](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/area_scan_3d_camera/Util/GetCameraIntrinsics)  
     Obtain and print the camera intrinsic parameters.
   * [PrintCameraInfo](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/area_scan_3d_camera/Util/PrintCameraInfo)  

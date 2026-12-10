@@ -1,0 +1,47 @@
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
+    <Platform Condition="'$(Platform)' == ''">AnyCPU</Platform>
+    <ProjectGuid>{E19F5A14-8406-40D4-9552-6A55DD26B1F8}</ProjectGuid>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>PartitionRoi</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>7.3</LangVersion>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <!-- The normal SDK/CI build stages the matching managed assembly here.
+         An explicit path remains available for an isolated SDK build. -->
+    <MechEyeApiNetPath Condition="'$(MechEyeApiNetPath)' == '' and '$(MECHEYE_DIR)' != ''">$(MECHEYE_DIR)\API\dll\net48\MechEyeApiNet.dll</MechEyeApiNetPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|AnyCPU'">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="MechEyeApiNet">
+      <HintPath>$(MechEyeApiNetPath)</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Compile Include="PartitionRoi.cs" />
+  </ItemGroup>
+  <Target Name="RequirePartitionSdk" BeforeTargets="ResolveReferences" Condition="'$(MechEyeApiNetPath)' == '' or !Exists('$(MechEyeApiNetPath)')">
+    <Error Text="Matching SDK assembly not found at '$(MechEyeApiNetPath)'. Build/install the SDK and set MECHEYE_DIR to its install root, or set MechEyeApiNetPath explicitly." />
+  </Target>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>
