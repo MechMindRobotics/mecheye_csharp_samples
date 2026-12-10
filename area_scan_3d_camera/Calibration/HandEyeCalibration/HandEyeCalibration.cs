@@ -25,35 +25,45 @@ public class HandEyeCalibrationSample
     static int Main()
     {
         var sample = new HandEyeCalibrationSample();
-        if (!Utils.FindAndConnect(ref sample.camera))
+        using (sample.camera)
+        using (sample.calibration)
         {
-            Console.WriteLine("Failed to connect to the camera.");
-            Console.WriteLine("Press any key to exit ...");
-            Console.ReadKey();
-            return -1;
+            if (!Utils.FindAndConnect(ref sample.camera))
+            {
+                Console.WriteLine("Failed to connect to the camera.");
+                WaitForExitKey();
+                return -1;
+            }
+
+            sample.InputCalibType();
+            sample.InputBoardType();
+
+            var errorStatus = sample.calibration.InitializeCalibration(ref sample.camera, sample.mountingMode, sample.boardModel);
+            Utils.ShowError(errorStatus);
+
+            if (!errorStatus.IsOK())
+            {
+                Console.WriteLine("Failed to initialize calibration.");
+                WaitForExitKey();
+                return -1;
+            }
+
+            sample.InputEulerType();
+            sample.Calibrate();
+            sample.camera.Disconnect();
+            Console.WriteLine("Disconnected from the camera successfully.");
+            WaitForExitKey();
+            return 0;
         }
+    }
 
-        sample.InputCalibType();
-        sample.InputBoardType();
+    private static void WaitForExitKey()
+    {
+        if (Console.IsInputRedirected)
+            return;
 
-        var errorStatus = sample.calibration.InitializeCalibration(ref sample.camera, sample.mountingMode, sample.boardModel);
-        Utils.ShowError(errorStatus);
-
-        if (!errorStatus.IsOK())
-        {
-            Console.WriteLine("Failed to initialize calibration.");
-            Console.WriteLine("Press any key to exit ...");
-            Console.ReadKey();
-            return -1;
-        }
-
-        sample.InputEulerType();
-        sample.Calibrate();
-        sample.camera.Disconnect();
-        Console.WriteLine("Disconnected from the camera successfully.");
         Console.WriteLine("Press any key to exit ...");
         Console.ReadKey();
-        return 0;
     }
 
     private void InputCalibType()
@@ -207,7 +217,8 @@ public class HandEyeCalibrationSample
                 case "C":
                     calibrate = true;
                     var cameraToBase = new HandEyeCalibration.Transformation();
-                    var calibrationStatus = calibration.CalculateExtrinsics(ref camera, ref cameraToBase);
+                    var calibrationResult = new HandEyeCalibration.CalibrationResult();
+                    var calibrationStatus = calibration.CalculateExtrinsics(ref camera, ref cameraToBase, calibrationResult);
                     Utils.ShowError(calibrationStatus);
 
                     if (calibrationStatus.IsOK())
@@ -215,7 +226,32 @@ public class HandEyeCalibrationSample
                         Console.WriteLine("The extrinsic parameters are:");
                         Console.WriteLine(cameraToBase.ToString());
                         SaveExtrinsicParameters(cameraToBase.ToString());
+                        var distribution = calibrationResult.ErrorDistribution;
+                        if (distribution.Count == 0)
+                        {
+                            Console.WriteLine("The connected firmware does not provide the residual distribution.");
+                        }
+                        else
+                        {
+                            Console.WriteLine("The 3D fitting residual distribution is:");
+                            for (int i = 0; i < distribution.Count; ++i)
+                            {
+                                var bin = distribution[i];
+                                var upperBracket = i + 1 == distribution.Count ? ']' : ')';
+                                Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                                    "[{0:G6}, {1:G6}{2}: {3:G6}%", bin.LowerBoundMm,
+                                    bin.UpperBoundMm, upperBracket, bin.Percentage));
+                            }
+                        }
                     }
+                    break;
+                case "F":
+                    var corner = new PointXYZ();
+                    var status = calibration.ExtractCurrentImageFirstCorner(ref camera, ref corner);
+                    Utils.ShowError(status);
+
+                    if (status.IsOK())
+                        Console.WriteLine("The first corner is: {0}, {1}, {2}", corner.X, corner.Y, corner.Z);
                     break;
                 default:
                     Console.WriteLine("Unknown command.");
@@ -231,6 +267,7 @@ public class HandEyeCalibrationSample
         Console.WriteLine("T: Obtain the 2D image with feature recognition result");
         Console.WriteLine("A: Enter the current robot pose");
         Console.WriteLine("C: Calculate extrinsic parameters");
+        Console.WriteLine("F: Obtain the first corner of current image");
         return Console.ReadLine();
     }
 

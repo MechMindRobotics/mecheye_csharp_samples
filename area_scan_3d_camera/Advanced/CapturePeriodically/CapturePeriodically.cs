@@ -16,46 +16,49 @@ class CapturePeriodically
         TimeSpan capturePeriod = new TimeSpan(0, 0, 10);
 
         var camera = new Camera();
-        if (!Utils.FindAndConnect(ref camera))
-            return -1;
-
-        CameraInfo cameraInfo = new CameraInfo();
-        Utils.ShowError(camera.GetCameraInfo(ref cameraInfo));
-        Utils.PrintCameraInfo(cameraInfo);
-
-        if (!Utils.ConfirmCapture3D())
+        using (camera)
         {
+            if (!Utils.FindAndConnect(ref camera))
+                return -1;
+
+            CameraInfo cameraInfo = new CameraInfo();
+            Utils.ShowError(camera.GetCameraInfo(ref cameraInfo));
+            Utils.PrintCameraInfo(cameraInfo);
+
+            if (!Utils.ConfirmCapture3D())
+            {
+                camera.Disconnect();
+                return 0;
+            }
+            Console.WriteLine("Starting capturing for {0} minutes.", captureTime.Minutes);
+
+            DateTime start = DateTime.Now;
+
+            // Perform image capturing periodically according to the set interval for the set total
+            // duration.
+            while (DateTime.Now - start < captureTime)
+            {
+                DateTime before = DateTime.Now;
+                int time = (int)(before - start).TotalSeconds;
+
+                Capture(camera, time.ToString());
+
+                DateTime after = DateTime.Now;
+                TimeSpan timeUsed = after - before;
+                if (timeUsed < capturePeriod)
+                    Thread.Sleep(capturePeriod - timeUsed);
+                else
+                    Console.WriteLine("The actual capture time is longer than the set capture interval. Please increase the capture interval.");
+            }
+
+            Console.WriteLine("Capturing for {0} minutes is completed.", captureTime.Minutes);
+
             camera.Disconnect();
+            Console.WriteLine("Disconnected from the camera successfully.");
+            Console.WriteLine("Press any key to exit ...");
+            Console.ReadKey();
             return 0;
         }
-        Console.WriteLine("Starting capturing for {0} minutes.", captureTime.Minutes);
-
-        DateTime start = DateTime.Now;
-
-        // Perform image capturing periodically according to the set interval for the set total
-        // duration.
-        while (DateTime.Now - start < captureTime)
-        {
-            DateTime before = DateTime.Now;
-            int time = (int)(before - start).TotalSeconds;
-
-            Capture(camera, time.ToString());
-
-            DateTime after = DateTime.Now;
-            TimeSpan timeUsed = after - before;
-            if (timeUsed < capturePeriod)
-                Thread.Sleep(capturePeriod - timeUsed);
-            else
-                Console.WriteLine("The actual capture time is longer than the set capture interval. Please increase the capture interval.");
-        }
-
-        Console.WriteLine("Capturing for {0} minutes is completed.", captureTime.Minutes);
-
-        camera.Disconnect();
-        Console.WriteLine("Disconnected from the camera successfully.");
-        Console.WriteLine("Press any key to exit ...");
-        Console.ReadKey();
-        return 0;
     }
 
     static void Capture(Camera camera, string suffix)

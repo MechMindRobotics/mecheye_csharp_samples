@@ -1,9 +1,10 @@
 # Mech-Eye API C# Samples
 
-Here you can find the Mech-Eye API C# samples for different Mech-Eye products:
+Here you can find the Mech-Eye API C# samples for Mech-Eye devices:
 
 - **area_scan_3d_camera**: samples for Mech-Eye Industrial 3D Camera
 - **profiler**: samples for Mech-Eye 3D Laser Profiler
+- **stereo_profiler**: samples for Mech-Eye Industrial Laser-Scanning 3D Camera
 
 For more details, please refer to the **README** files therein.
 

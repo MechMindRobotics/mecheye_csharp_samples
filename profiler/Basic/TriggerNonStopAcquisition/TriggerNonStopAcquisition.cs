@@ -16,10 +16,21 @@ class TriggerNonStopAcquisition
     private static readonly Mutex mut = new Mutex();
     private static readonly int kRetrievalFrameCount = 3;
 
-    private static void SetParameters(UserSet userSet)
+    private static void SetParameters(UserSet userSet, ProfilerType profilerType)
     {
-        // Set the "Data Acquisition Method" parameter to "Nonstop"
-        Utils.ShowError(userSet.SetEnumValue(MMind.Eye.TriggerSettings.DataAcquisitionMethod.Name, (int)MMind.Eye.TriggerSettings.DataAcquisitionMethod.Value.Nonstop));
+        if (Utils.IsSplitProfiler(profilerType))
+        {
+            // Set the "Data Acquisition Method" parameter to "Nonstop"
+            Utils.ShowError(userSet.SetEnumValue(MMind.Eye.TriggerSettings.DataAcquisitionMethod.Name,
+                (int)MMind.Eye.TriggerSettings.DataAcquisitionMethod.Value.Nonstop));
+        }
+        else
+        {
+            // Set AcquisitionMode to Continuous and DataAcquisitionMethod to MultiFramePerPulse
+            // for non-stop acquisition
+            Utils.ShowError(userSet.SetEnumValue("AcquisitionMode", "Continuous"));
+            Utils.ShowError(userSet.SetEnumValue("DataAcquisitionMethod", "MultiFramePerPulse"));
+        }
 
         // // Set the "Data Acquisition Trigger Source" parameter to "Software"
         // Utils.ShowError(userSet.SetEnumValue(
@@ -89,6 +100,12 @@ class TriggerNonStopAcquisition
         // Call the startAcquisition to take the laser profiler into the data acquisition status
         // Start data acquisition
         Console.WriteLine("Start data acquisition!");
+        {
+            var _pt = new ProfilerType();
+            profiler.GetProfilerType(ref _pt);
+            if (Utils.IsAioProfiler(_pt))
+                profiler.CurrentUserSet().SetEnumValue("WorkMode", "ScanMode");
+        }
         status = profiler.StartAcquisition();
         if (!status.IsOK())
         {
@@ -136,36 +153,42 @@ class TriggerNonStopAcquisition
     static int Main()
     {
         var profiler = new Profiler();
-        if (!Utils.FindAndConnect(ref profiler))
+        using (profiler)
         {
-            Console.ReadKey();
-            return -1;
-        }
+            if (!Utils.FindAndConnect(ref profiler))
+            {
+                Console.ReadKey();
+                return -1;
+            }
 
-        if (!Utils.ConfirmCapture())
-        {
+            if (!Utils.ConfirmCapture())
+            {
+                profiler.Disconnect();
+                Console.ReadKey();
+                return 0;
+            }
+
+            var userSet = profiler.CurrentUserSet();
+
+            var profilerType = new ProfilerType();
+            profiler.GetProfilerType(ref profilerType);
+
+            SetParameters(userSet, profilerType);
+
+            if (!Utils.TryGetProfilerTriggerSource(userSet, profilerType, out int dataAcquisitionTriggerSource))
+                return -1;
+            bool isSoftwareTrigger = dataAcquisitionTriggerSource == 0;
+
+            // Acquire the profile data using the callback function
+            if (!AcquireProfileDataUsingCallback(profiler, isSoftwareTrigger))
+                return -1;
+
+            // Disconnect from the laser profiler
             profiler.Disconnect();
+            Console.WriteLine("Disconnected from the profiler successfully.");
+            Console.WriteLine("Press any key to exit ...");
             Console.ReadKey();
             return 0;
         }
-
-        var userSet = profiler.CurrentUserSet();
-
-        SetParameters(userSet);
-
-        int dataAcquisitionTriggerSource = 0;
-        Utils.ShowError(userSet.GetEnumValue(MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Name, ref dataAcquisitionTriggerSource));
-        bool isSoftwareTrigger = dataAcquisitionTriggerSource == (int)MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Value.Software;
-
-        // Acquire the profile data using the callback function
-        if (!AcquireProfileDataUsingCallback(profiler, isSoftwareTrigger))
-            return -1;
-
-        // Disconnect from the laser profiler
-        profiler.Disconnect();
-        Console.WriteLine("Disconnected from the profiler successfully.");
-        Console.WriteLine("Press any key to exit ...");
-        Console.ReadKey();
-        return 0;
     }
 }

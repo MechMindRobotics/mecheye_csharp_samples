@@ -1,4 +1,4 @@
-﻿/*
+/*
 With this sample, you can periodically trigger data acquisition with signals input from an external
 device at a fixed scan rate to warm up the Mech-Eye Profiler, while the acquired data is used only
 for stabilization and not saved.
@@ -37,6 +37,13 @@ class ProfilerWarmup
     private static int warmupTimeMinutes = defaultWarmupMinutes;
     private static int sampleIntervalSeconds = defaultIntervalSeconds;
 
+    // Saved parameters for AIO profiler restore.
+    private static int savedLineScanTriggerSource = 0;
+    private static int savedDataAcqTriggerSource = 0;
+    private static int savedDataAcqMethod = 0;
+    private static int savedScanLineCount = 0;
+    private static double savedSoftwareTriggerRate = 0.0;
+
     private const int minLineCount = 1, maxLineCount = 20000;
     private static double minSoftwareTriggerRate = 2.0f, maxSoftwareTriggerRate = 2500.0f;
 
@@ -46,53 +53,61 @@ class ProfilerWarmup
         Console.CancelKeyPress += OnConsoleCancelKeyPress;
 
         profiler = new Profiler();
-
-        if (!Utils.FindAndConnect(ref profiler))
+        using (profiler)
         {
-            Console.WriteLine("[Error] Failed to connect to profiler.");
-            return;
-        }
 
-        if (!Utils.ConfirmCapture())
-        {
-            profiler.Disconnect();
-            return;
-        }
+            if (!Utils.FindAndConnect(ref profiler))
+            {
+                Console.WriteLine("[Error] Failed to connect to profiler.");
+                return;
+            }
 
-        if (!SwitchToWarmupUserSet())
-        {
-            Console.WriteLine("[Error] Failed to switch user set.");
+            if (!Utils.ConfirmCapture())
+            {
+                profiler.Disconnect();
+                return;
+            }
+
+            if (!SwitchToWarmupUserSet())
+            {
+                Console.WriteLine("[Error] Failed to switch user set.");
+                Cleanup();
+                return;
+            }
+
+            if (!SetWarmupParameters(profiler.CurrentUserSet()))
+            {
+                Cleanup();
+                return;
+            }
+
+            if (!InteractiveSetScanParams())
+            {
+                Cleanup();
+                return;
+            }
+
+            var profilerType = new ProfilerType();
+            profiler.GetProfilerType(ref profilerType);
+            if (!Utils.TryGetProfilerDimensions(profiler.CurrentUserSet(), profilerType, out int dataWidth, out _))
+            {
+                Cleanup();
+                return;
+            }
+            currentBatch = new ProfileBatch((ulong)dataWidth);
+
+            var status = profiler.RegisterAcquisitionCallback(AcquisitionCallback, GCHandle.ToIntPtr(GCHandle.Alloc(currentBatch)));
+            if (!status.IsOK())
+            {
+                Utils.ShowError(status);
+                Cleanup();
+                return;
+            }
+            WarmupLoop();
+
             Cleanup();
-            return;
+            Console.WriteLine("Profiler warmup finished.");
         }
-
-        if (!SetWarmupParameters(profiler.CurrentUserSet()))
-        {
-            Cleanup();
-            return;
-        }
-
-        if (!InteractiveSetScanParams())
-        {
-            Cleanup();
-            return;
-        }
-
-        int dataWidth = 0;
-        Utils.ShowError(profiler.CurrentUserSet().GetIntValue(MMind.Eye.ScanSettings.DataPointsPerProfile.Name, ref dataWidth));
-        currentBatch = new ProfileBatch((ulong)dataWidth);
-
-        var status = profiler.RegisterAcquisitionCallback(AcquisitionCallback, GCHandle.ToIntPtr(GCHandle.Alloc(currentBatch)));
-        if (!status.IsOK())
-        {
-            Utils.ShowError(status);
-            Cleanup();
-            return;
-        }
-        WarmupLoop();
-
-        Cleanup();
-        Console.WriteLine("Profiler warmup finished.");
     }
 
     private static void ParseArgs(string[] args)
@@ -175,6 +190,28 @@ class ProfilerWarmup
         originalUserSet = profiler.CurrentUserSet().GetName();
         Console.WriteLine("[Info] Original user set: " + originalUserSet);
 
+        var profilerType = new ProfilerType();
+        profiler.GetProfilerType(ref profilerType);
+
+        // AIO profilers do not support adding or deleting user sets.
+        // Save the parameters that will be modified during warmup and restore them in cleanup.
+        if (profilerType == ProfilerType.AIO_PROFILER)
+        {
+            var userSet = profiler.CurrentUserSet();
+            var paramsInfo = Utils.GetProfilerParams(profilerType);
+            var status = userSet.GetEnumValue(paramsInfo.LineScanTriggerSourceParameterName, ref savedLineScanTriggerSource);
+            if (!status.IsOK()) { Utils.ShowError(status); return false; }
+            status = userSet.GetEnumValue(paramsInfo.TriggerSourceParameterName, ref savedDataAcqTriggerSource);
+            if (!status.IsOK()) { Utils.ShowError(status); return false; }
+            status = userSet.GetEnumValue(MMind.Eye.TriggerSettings.DataAcquisitionMethod.Name, ref savedDataAcqMethod);
+            if (!status.IsOK()) { Utils.ShowError(status); return false; }
+            status = userSet.GetIntValue(paramsInfo.LineCountParameterName, ref savedScanLineCount);
+            if (!status.IsOK()) { Utils.ShowError(status); return false; }
+            status = userSet.GetFloatValue(paramsInfo.LineTriggerRateParameterName, ref savedSoftwareTriggerRate);
+            if (!status.IsOK()) { Utils.ShowError(status); return false; }
+            return true;
+        }
+
         if (!profiler.UserSetManager().SelectUserSet(calibUserSet).IsOK())
         {
             Console.WriteLine("Failed to switch to user set: calib");
@@ -208,20 +245,27 @@ class ProfilerWarmup
 
     private static bool SetWarmupParameters(UserSet userSet)
     {
-        var status = userSet.SetEnumValue(
-            MMind.Eye.TriggerSettings.LineScanTriggerSource.Name,
-            (int)MMind.Eye.TriggerSettings.LineScanTriggerSource.Value.FixedRate);
+        var profilerType = new ProfilerType();
+        profiler.GetProfilerType(ref profilerType);
+        var paramsInfo = Utils.GetProfilerParams(profilerType);
+
+        var status = userSet.SetEnumValue(paramsInfo.LineScanTriggerSourceParameterName, "FixedRate");
         if (!status.IsOK()) { Utils.ShowError(status); return false; }
 
-        status = userSet.SetEnumValue(
-            MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Name,
-            (int)MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Value.Software);
+        status = userSet.SetEnumValue(paramsInfo.TriggerSourceParameterName, "Software");
         if (!status.IsOK()) { Utils.ShowError(status); return false; }
 
-        status = userSet.SetEnumValue(
-            MMind.Eye.TriggerSettings.DataAcquisitionMethod.Name,
-            (int)MMind.Eye.TriggerSettings.DataAcquisitionMethod.Value.Frame_Based);
-        if (!status.IsOK()) { Utils.ShowError(status); return false; }
+        if (profilerType == ProfilerType.SPLIT_TYPE_PROFILER)
+        {
+            status = userSet.SetEnumValue(MMind.Eye.TriggerSettings.DataAcquisitionMethod.Name,
+                (int)MMind.Eye.TriggerSettings.DataAcquisitionMethod.Value.Frame_Based);
+            if (!status.IsOK()) { Utils.ShowError(status); return false; }
+        }
+        else if (profilerType == ProfilerType.AIO_PROFILER)
+        {
+            status = userSet.SetEnumValue(MMind.Eye.TriggerSettings.DataAcquisitionMethod.Name, "OneFramePerPulse");
+            if (!status.IsOK()) { Utils.ShowError(status); return false; }
+        }
 
         Console.WriteLine("[Info] Warmup parameters set.");
         return true;
@@ -231,13 +275,16 @@ class ProfilerWarmup
         int currentLineCount = 0;
         double currentSoftwareTriggerRate = 0.0;
         var userSet = profiler.CurrentUserSet();
-        var status = userSet.GetIntValue(MMind.Eye.ScanSettings.ScanLineCount.Name, ref currentLineCount);
+        var profilerType = new ProfilerType();
+        profiler.GetProfilerType(ref profilerType);
+        var paramsInfo = Utils.GetProfilerParams(profilerType);
+        var status = userSet.GetIntValue(paramsInfo.LineCountParameterName, ref currentLineCount);
         if (!status.IsOK()) { Utils.ShowError(status); return false; }
 
-        status = userSet.GetFloatValue(MMind.Eye.TriggerSettings.SoftwareTriggerRate.Name, ref currentSoftwareTriggerRate);
+        status = userSet.GetFloatValue(paramsInfo.LineTriggerRateParameterName, ref currentSoftwareTriggerRate);
         if (!status.IsOK()) { Utils.ShowError(status); return false; }
 
-        status = userSet.GetFloatValue(MMind.Eye.TriggerSettings.MaxScanRate.Name, ref maxSoftwareTriggerRate);
+        status = userSet.GetFloatValue(paramsInfo.MaxScanRateParameterName, ref maxSoftwareTriggerRate);
         if (!status.IsOK()) { Utils.ShowError(status); return false; }
 
 
@@ -267,10 +314,10 @@ class ProfilerWarmup
             Console.WriteLine($"[Error] Invalid software trigger rate. Must be float in range {minSoftwareTriggerRate}–{maxSoftwareTriggerRate}.");
             return false;
         }
-        var setStatus1 = userSet.SetIntValue(MMind.Eye.ScanSettings.ScanLineCount.Name, scanLineCount);
+        var setStatus1 = userSet.SetIntValue(paramsInfo.LineCountParameterName, scanLineCount);
         if (!setStatus1.IsOK()) { Utils.ShowError(setStatus1); return false; }
 
-        var setStatus2 = userSet.SetFloatValue(MMind.Eye.TriggerSettings.SoftwareTriggerRate.Name, softwareTriggerRate);
+        var setStatus2 = userSet.SetFloatValue(paramsInfo.LineTriggerRateParameterName, softwareTriggerRate);
         if (!setStatus2.IsOK()) { Utils.ShowError(setStatus2); return false; }
 
         Console.WriteLine($"[Info] Scan params set: line count = {scanLineCount}, software trigger rate = {softwareTriggerRate} Hz");
@@ -314,6 +361,12 @@ class ProfilerWarmup
 
         DateTime deadline = DateTime.Now.AddMinutes(warmupTimeMinutes);
 
+        {
+            var _pt = new ProfilerType();
+            profiler.GetProfilerType(ref _pt);
+            if (Utils.IsAioProfiler(_pt))
+                profiler.CurrentUserSet().SetEnumValue("WorkMode", "ScanMode");
+        }
         var status = profiler.StartAcquisition();
         if (!status.IsOK())
         {
@@ -370,22 +423,41 @@ class ProfilerWarmup
             {
                 if (!string.IsNullOrEmpty(originalUserSet))
                 {
-                    if (!profiler.UserSetManager().SelectUserSet(originalUserSet).IsOK())
-                    {
-                        Console.WriteLine("Failed to switch back to user set: " + originalUserSet);
-                    }
-                    else
-                    {
-                        Console.WriteLine("Switched back to user set: " + originalUserSet);
-                    }
+                    var cleanupProfilerType = new ProfilerType();
+                    profiler.GetProfilerType(ref cleanupProfilerType);
 
-                    if (!profiler.UserSetManager().DeleteUserSet(warmupUserSet).IsOK())
+                    if (cleanupProfilerType == ProfilerType.AIO_PROFILER)
                     {
-                        Console.WriteLine("Failed to deleta user set: " + warmupUserSet);
+                        // Restore the parameters modified during warmup.
+                        var userSet = profiler.CurrentUserSet();
+                        var paramsInfo = Utils.GetProfilerParams(cleanupProfilerType);
+                        userSet.SetEnumValue(paramsInfo.LineScanTriggerSourceParameterName, savedLineScanTriggerSource);
+                        userSet.SetEnumValue(paramsInfo.TriggerSourceParameterName, savedDataAcqTriggerSource);
+                        userSet.SetEnumValue(MMind.Eye.TriggerSettings.DataAcquisitionMethod.Name, savedDataAcqMethod);
+                        userSet.SetIntValue(paramsInfo.LineCountParameterName, savedScanLineCount);
+                        userSet.SetFloatValue(paramsInfo.LineTriggerRateParameterName, savedSoftwareTriggerRate);
+                        userSet.SaveAllParametersToDevice();
+                        Console.WriteLine("[Info] Warmup parameters restored.");
                     }
                     else
                     {
-                        Console.WriteLine("delete user set: " + warmupUserSet);
+                        if (!profiler.UserSetManager().SelectUserSet(originalUserSet).IsOK())
+                        {
+                            Console.WriteLine("Failed to switch back to user set: " + originalUserSet);
+                        }
+                        else
+                        {
+                            Console.WriteLine("Switched back to user set: " + originalUserSet);
+                        }
+
+                        if (!profiler.UserSetManager().DeleteUserSet(warmupUserSet).IsOK())
+                        {
+                            Console.WriteLine("Failed to delete user set: " + warmupUserSet);
+                        }
+                        else
+                        {
+                            Console.WriteLine("delete user set: " + warmupUserSet);
+                        }
                     }
                 }
             }

@@ -14,31 +14,34 @@ class RenderDepthMap
     static int Main()
     {
         var camera = new Camera();
-        if (!Utils.FindAndConnect(ref camera))
-            return -1;
-
-        if (!Utils.ConfirmCapture3D())
+        using (camera)
         {
+            if (!Utils.FindAndConnect(ref camera))
+                return -1;
+
+            if (!Utils.ConfirmCapture3D())
+            {
+                camera.Disconnect();
+                return 0;
+            }
+
+            var frame = new Frame3D();
+            Utils.ShowError(camera.Capture3D(ref frame));
+
+            var depth = frame.GetDepthMap();
+
+            var depth32F = new Mat(unchecked((int)depth.Height()), unchecked((int)depth.Width()), DepthType.Cv32F, 1, depth.Data(), unchecked((int)depth.Width()) * 4);
+            string renderedDepthFile = "RenderedDepthMap.tiff";
+            var renderedDepth = RenderDepthData(depth32F);
+            CvInvoke.Imwrite(renderedDepthFile, renderedDepth);
+            Console.WriteLine("Save the color depth map : {0}", renderedDepthFile);
+
             camera.Disconnect();
+            Console.WriteLine("Disconnected from the camera successfully.");
+            Console.WriteLine("Press any key to exit ...");
+            Console.ReadKey();
             return 0;
         }
-
-        var frame = new Frame3D();
-        Utils.ShowError(camera.Capture3D(ref frame));
-
-        var depth = frame.GetDepthMap();
-
-        var depth32F = new Mat(unchecked((int)depth.Height()), unchecked((int)depth.Width()), DepthType.Cv32F, 1, depth.Data(), unchecked((int)depth.Width()) * 4);
-        string renderedDepthFile = "RenderedDepthMap.tiff";
-        var renderedDepth = RenderDepthData(depth32F);
-        CvInvoke.Imwrite(renderedDepthFile, renderedDepth);
-        Console.WriteLine("Save the color depth map : {0}", renderedDepthFile);
-
-        camera.Disconnect();
-        Console.WriteLine("Disconnected from the camera successfully.");
-        Console.WriteLine("Press any key to exit ...");
-        Console.ReadKey();
-        return 0;
     }
 
     static Mat RenderDepthData(Mat depth)

@@ -1,4 +1,4 @@
-﻿/*
+/*
 With this sample, you can acquire the profile data triggered with software in a fixed rate, generate
 and save the intensity image, depth map, and point cloud.
 */
@@ -19,8 +19,7 @@ class TriggerWithSoftwareAndFixedRate
     {
         // Set the "Exposure Mode" parameter to "Timed"
         Utils.ShowError(userSet.SetEnumValue(
-            MMind.Eye.BrightnessSettings.ExposureMode.Name,
-            (int)MMind.Eye.BrightnessSettings.ExposureMode.Value.Timed));
+            MMind.Eye.BrightnessSettings.ExposureMode.Name, "Timed"));
 
         // Set the "Exposure Time" parameter to {exposureTime} μs
         Utils.ShowError(
@@ -58,8 +57,11 @@ class TriggerWithSoftwareAndFixedRate
         secondThreshold));
     }
 
-    private static void SetParameters(UserSet userSet)
+    private static void SetParameters(UserSet userSet, ProfilerType profilerType)
     {
+        var paramsInfo = Utils.GetProfilerParams(profilerType);
+
+        Utils.SetAioWorkMode(userSet, profilerType, "PreviewMode");
         // Set the "Exposure Mode" parameter to "Timed"
         // Set the "Exposure Time" parameter to 100 μs
         SetTimedExposure(userSet, 100);
@@ -79,81 +81,107 @@ class TriggerWithSoftwareAndFixedRate
         // // first exposure phase is completed.
         // // Set the second threshold to 60. This limits the maximum grayscale value to 60 after the
         // // second exposure phase is completed.
-        // SetHDRExposure(userSet, 100, 40, 80, 10, 60);
+        // if (Utils.IsSplitProfiler(profilerType)) {
+        //     SetHDRExposure(userSet, 100, 40, 80, 10, 60);
+        // } else {
+        //     // AIO HDR uses its own preset controls, not split-type HDR proportions.
+        //     Utils.ShowError(userSet.SetEnumValue("ExposureMode", "HDR"));
+        //     Utils.ShowError(userSet.SetIntValue("ExposureTime", 100));
+        //     Utils.ShowError(userSet.SetEnumValue("MultiSlopeMode", "Preset1"));
+        // }
 
         // // Enable outlier removal and adjust the outlier removal intensity.
         // // Set the "EnableOutlierRemoval" parameter to true
         // Utils.ShowError(
-        //   userSet.SetBoolValue(MMind.Eye.ProfileProcessing.EnableOutlierRemoval.name, true));
+        //   userSet.SetBoolValue(MMind.Eye.ProfileProcessing.EnableOutlierRemoval.Name, true));
         // // Set the "OutlierRemovalIntensity" parameter to "VeryLow"
-        // Utils.ShowError(userSet.SetEnumValue(MMind.Eye.ProfileProcessing.OutlierRemovalIntensity.name,
+        // Utils.ShowError(userSet.SetEnumValue(MMind.Eye.ProfileProcessing.OutlierRemovalIntensity.Name,
         //    (int)MMind.Eye.ProfileProcessing.OutlierRemovalIntensity.Value.VeryLow));
 
-        // Set the "Data Acquisition Trigger Source" parameter to "Software"
-        Utils.ShowError(userSet.SetEnumValue(
-            MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Name,
-            (int)MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Value.Software));
-
-        // Set the "Line Scan Trigger Source" parameter to "Fixed rate"
-        Utils.ShowError(userSet.SetEnumValue(
-             MMind.Eye.TriggerSettings.LineScanTriggerSource.Name,
-             (int)(MMind.Eye.TriggerSettings.LineScanTriggerSource.Value.FixedRate)));
-
-        // Set the "Scan Line Count" parameter (the number of lines to be scanned) to 1600
-        Utils.ShowError(
-            userSet.SetIntValue(MMind.Eye.ScanSettings.ScanLineCount.Name, 1600));
-
+        // Set the "Laser Power Auto Adjust" parameter to "Manual"
+        if (Utils.IsAioProfiler(profilerType))
+        {
+            int exposureMode = 0;
+            var exposureStatus = userSet.GetEnumValue("ExposureMode", ref exposureMode);
+            Utils.ShowError(exposureStatus);
+            // AIO Timed=0; HDR already forces manual laser power and hides this node.
+            if (exposureStatus.IsOK() && exposureMode == 0)
+                Utils.ShowError(userSet.SetEnumValue("LaserPowerAutoAdjust", "Manual"));
+        }
         // Set the "Laser Power" parameter to 100
         Utils.ShowError(userSet.SetIntValue(MMind.Eye.BrightnessSettings.LaserPower.Name, 100));
-        // Set the "Analog Gain" parameter models to "Gain_2"
-        Utils.ShowError(userSet.SetEnumValue(
-            MMind.Eye.BrightnessSettings.AnalogGain.Name,
-            (int)(MMind.Eye.BrightnessSettings.AnalogGain.Value.Gain_2)));
-        // Set the "Digital Gain" parameter to 0
-        Utils.ShowError(userSet.SetIntValue(MMind.Eye.BrightnessSettings.DigitalGain.Name, 0));
+        if (profilerType == ProfilerType.SPLIT_TYPE_PROFILER)
+        {
+            // Set the "Analog Gain" parameter models to "Gain_2"
+            Utils.ShowError(userSet.SetEnumValue(MMind.Eye.BrightnessSettings.AnalogGain.Name,
+                (int)MMind.Eye.BrightnessSettings.AnalogGain.Value.Gain_2));
+        }
+        else
+        {
+            Utils.ShowError(userSet.SetEnumValue(MMind.Eye.BrightnessSettings.AnalogGain.Name,
+                2));
+        }
+        // Set the "Digital Gain" parameter to 1
+        Utils.ShowError(userSet.SetIntValue(MMind.Eye.BrightnessSettings.DigitalGain.Name, 1));
+
+        // Preserve multi-lane ROIs instead of writing inactive SingleLane parameters.
+        bool configureSingleLane = true;
+        if (Utils.IsAioProfiler(profilerType))
+        {
+            int laneMode = 0;
+            var laneStatus = userSet.GetEnumValue("LaneMode", ref laneMode);
+            Utils.ShowError(laneStatus);
+            configureSingleLane = laneStatus.IsOK() && laneMode == 0;
+        }
+        if (configureSingleLane)
+        {
+            if (profilerType == ProfilerType.AIO_PROFILER)
+                Utils.ShowError(userSet.SetEnumValue(Utils.GetDetectionSensitivityParameterName(profilerType), "Custom"));
 
 
-        // Set the "Minimum Grayscale Value" parameter to 50
-        Utils.ShowError(
-            userSet.SetIntValue(MMind.Eye.ProfileExtraction.MinGrayscaleValue.Name, 50));
-        // Set the "Minimum Laser Line Width" parameter to 2
-        Utils.ShowError(
-            userSet.SetIntValue(MMind.Eye.ProfileExtraction.MinLaserLineWidth.Name, 2));
-        // Set the "Maximum Laser Line Width" parameter to 20
-        Utils.ShowError(
-            userSet.SetIntValue(MMind.Eye.ProfileExtraction.MaxLaserLineWidth.Name, 20));
-        // Set the "Spot Selection" parameter to "Strongest"
-        Utils.ShowError(userSet.SetEnumValue(
-            MMind.Eye.ProfileExtraction.SpotSelection.Name,
-            (int)(MMind.Eye.ProfileExtraction.SpotSelection.Value.Strongest)));
+            // Set the "Minimum Laser Line Width" parameter to 2
+            Utils.ShowError(
+                userSet.SetIntValue(Utils.GetMinLaserLineWidthParameterName(profilerType), 2));
+            // Set the "Maximum Laser Line Width" parameter to 20
+            Utils.ShowError(
+                userSet.SetIntValue(Utils.GetMaxLaserLineWidthParameterName(profilerType), 20));
+            // Set the "Spot Selection" parameter to "Strongest"
+            Utils.ShowError(userSet.SetEnumValue(Utils.GetSpotSelectionParameterName(profilerType),
+                profilerType == ProfilerType.SPLIT_TYPE_PROFILER ? "Strongest" : "Brightest"));
 
-        // This parameter is only effective for firmware 2.2.1 and below. For firmware 2.3.0 and above,
-        // adjustment of this parameter does not take effect.
-        // Set the "Minimum Spot Intensity" parameter to 51
-        Utils.ShowError(
-            userSet.SetIntValue(MMind.Eye.ProfileExtraction.MinSpotIntensity.Name, 51));
-        // This parameter is only effective for firmware 2.2.1 and below. For firmware 2.3.0 and above,
-        // adjustment of this parameter does not take effect.
-        // Set the "Maximum Spot Intensity" parameter to 205
-        Utils.ShowError(
-            userSet.SetIntValue(MMind.Eye.ProfileExtraction.MaxSpotIntensity.Name, 205));
+            // This parameter is only effective for firmware 2.2.1 and below. For firmware 2.3.0 and above,
+            // adjustment of this parameter does not take effect.
+            // Set the "Minimum Spot Intensity" parameter to 51
+            Utils.ShowError(userSet.SetIntValue(paramsInfo.MinSpotIntensityParameterName, 51));
+        }
 
-        /* Set the "Gap Filling" parameter to 16, which controls the size of the gaps that can be filled in the profile. 
-        When the number of consecutive data points in a gap in the profile is no greater than 16, this gap will be filled. */
-        Utils.ShowError(userSet.SetIntValue(MMind.Eye.ProfileProcessing.GapFilling.Name, 16));
-        /* Set the "Filter" parameter to "Mean". 
-        The "Mean Filter Window Size" parameter needs to be set as well. 
-        This parameter controls the window size of mean filter. 
-        If the "Filter" parameter is set to "Median", the "Median Filter Window Size" parameter needs to be set. 
-        This parameter controls the window size of median filter.*/
-        Utils.ShowError(userSet.SetEnumValue(
-            MMind.Eye.ProfileProcessing.Filter.Name,
-            (int)(MMind.Eye.ProfileProcessing.Filter.Value.Mean)));
-        // Set the "Mean Filter Window Size" parameter to 2
-        Utils.ShowError(userSet.SetEnumValue(
-            MMind.Eye.ProfileProcessing.MeanFilterWindowSize.Name,
-            (int)(
-                MMind.Eye.ProfileProcessing.MeanFilterWindowSize.Value.WindowSize_2)));
+        if (profilerType == ProfilerType.SPLIT_TYPE_PROFILER)
+        {
+            /* Set the "Gap Filling" parameter to 16, which controls the size of the gaps that can be filled in the profile. 
+            When the number of consecutive data points in a gap in the profile is no greater than 16, this gap will be filled. */
+            Utils.ShowError(userSet.SetIntValue(MMind.Eye.ProfileProcessing.GapFilling.Name, 16));
+            /* Set the "Filter" parameter to "Mean". 
+            The "Mean Filter Window Size" parameter needs to be set as well. 
+            This parameter controls the window size of mean filter. 
+            If the "Filter" parameter is set to "Median", the "Median Filter Window Size" parameter needs to be set. 
+            This parameter controls the window size of median filter.*/
+            Utils.ShowError(userSet.SetEnumValue(paramsInfo.FilterParameterName, "Mean"));
+            // Set the "Mean Filter Window Size" parameter to 2
+            Utils.ShowError(userSet.SetEnumValue(MMind.Eye.ProfileProcessing.MeanFilterWindowSize.Name, "WindowSize_2"));
+        }
+
+        Utils.SetAioWorkMode(userSet, profilerType, "ScanMode");
+        // Set the "Data Acquisition Trigger Source" parameter to "Software"
+        Utils.ShowError(userSet.SetEnumValue(paramsInfo.TriggerSourceParameterName, "Software"));
+
+        // Set the "Line Scan Trigger Source" parameter to "Fixed rate"
+        Utils.ShowError(userSet.SetEnumValue(paramsInfo.LineScanTriggerSourceParameterName, "FixedRate"));
+
+        // Set the fixed-rate scan speed to 1000 Hz
+        Utils.ShowError(userSet.SetFloatValue(paramsInfo.LineTriggerRateParameterName, 1000));
+
+        // Set the "Scan Line Count" parameter (the number of lines to be scanned) to 1600
+        Utils.ShowError(userSet.SetIntValue(paramsInfo.LineCountParameterName, 1600));
     }
 
     private static bool AcquireProfileData(Profiler profiler, ProfileBatch totalBatch, int captureLineCount, int dataWidth, bool isSoftwareTrigger)
@@ -161,6 +189,12 @@ class TriggerWithSoftwareAndFixedRate
         /* Call startAcquisition() to enter the laser profiler into the acquisition ready status, and
         then call triggerSoftware() to start the data acquisition (triggered by software).*/
         Console.WriteLine("Start data acquisition.");
+        {
+            var _pt = new ProfilerType();
+            profiler.GetProfilerType(ref _pt);
+            if (Utils.IsAioProfiler(_pt))
+                profiler.CurrentUserSet().SetEnumValue("WorkMode", "ScanMode");
+        }
         var status = profiler.StartAcquisition();
         if (!status.IsOK())
         {
@@ -220,12 +254,12 @@ class TriggerWithSoftwareAndFixedRate
         mut.ReleaseMutex();
     }
 
-    private static bool AcquireProfileDataUsingCallback(Profiler profiler, ref ProfileBatch profileBatch, bool isSoftwareTrigger)
+    private static bool AcquireProfileDataUsingCallback(Profiler profiler, ProfilerType profilerType, ref ProfileBatch profileBatch, bool isSoftwareTrigger)
     {
         profileBatch.Clear();
 
-        // Set a large value for CallbackRetrievalTimeout
-        Utils.ShowError(profiler.CurrentUserSet().SetIntValue(MMind.Eye.ScanSettings.CallbackRetrievalTimeout.Name, 60000));
+        if (!Utils.TrySetCallbackRetrievalTimeout(profiler.CurrentUserSet(), profilerType, 60000))
+            return false;
 
         // Register the callback function
         GCHandle handle = GCHandle.Alloc(profileBatch);
@@ -240,6 +274,12 @@ class TriggerWithSoftwareAndFixedRate
         // Call the startAcquisition to take the laser profiler into the data acquisition status
         // Start data acquisition
         Console.WriteLine("Start data acquisition!");
+        {
+            var _pt = new ProfilerType();
+            profiler.GetProfilerType(ref _pt);
+            if (Utils.IsAioProfiler(_pt))
+                profiler.CurrentUserSet().SetEnumValue("WorkMode", "ScanMode");
+        }
         status = profiler.StartAcquisition();
         if (!status.IsOK())
         {
@@ -296,69 +336,77 @@ class TriggerWithSoftwareAndFixedRate
     static int Main()
     {
         var profiler = new Profiler();
-        if (!Utils.FindAndConnect(ref profiler))
+        using (profiler)
         {
-            Console.ReadKey();
-            return -1;
-        }
+            if (!Utils.FindAndConnect(ref profiler))
+            {
+                Console.ReadKey();
+                return -1;
+            }
 
-        if (!Utils.ConfirmCapture())
-        {
+            if (!Utils.ConfirmCapture())
+            {
+                profiler.Disconnect();
+                Console.ReadKey();
+                return 0;
+            }
+
+            var userSet = profiler.CurrentUserSet();
+
+            var profilerType = new ProfilerType();
+            profiler.GetProfilerType(ref profilerType);
+
+            SetParameters(userSet, profilerType);
+
+            if (!Utils.TryGetProfilerDimensions(userSet, profilerType, out int dataWidth, out int captureLineCount))
+                return -1;
+
+            // Define a ProfileBatch object to store the profile data
+            var profileBatch = new ProfileBatch((ulong)dataWidth);
+
+            if (!Utils.TryGetProfilerTriggerSource(userSet, profilerType, out int dataAcquisitionTriggerSource))
+                return -1;
+            bool isSoftwareTrigger = dataAcquisitionTriggerSource == 0;
+
+            if (!Utils.TrySetCallbackRetrievalTimeout(userSet, profilerType, 60000))
+                return -1;
+
+            if (Utils.IsSplitProfiler(profilerType))
+            {
+                // Split-type profiler: acquire profile data without using callback
+                if (!AcquireProfileData(profiler, profileBatch, captureLineCount, dataWidth, isSoftwareTrigger))
+                    return -1;
+            }
+            else
+            {
+                // AIO profiler: acquire the profile data using the callback function
+                if (!AcquireProfileDataUsingCallback(profiler, profilerType, ref profileBatch, isSoftwareTrigger))
+                    return -1;
+            }
+
+            if (profileBatch.CheckFlag(ProfileBatch.BatchFlag.Incomplete))
+                Console.WriteLine("Part of the batch's data is lost, the number of valid profiles is: {0}", profileBatch.ValidHeight());
+
+            Console.WriteLine("Save the depth map and the intensity image.");
+            SaveMap(profileBatch, "Depth.tiff");
+            // profileBatch.GetDepthMap().Save("Depth.tiff"); // Using member function to save the depth map as 4-channels of 8 bits per pixel image.
+            profileBatch.GetIntensityImage().Save("Intensity.png");
+            Utils.SavePointCloud(profileBatch, userSet, profilerType, isOrganized: true);
+
+            // Uncomment the following line to save a virtual device file using the ProfileBatch profileBatch
+            // acquired.
+            // var filePath = "test.mraw";
+            // byte[] utf16Bytes = Encoding.Unicode.GetBytes(filePath);
+            // byte[] utf8Bytes = Encoding.Convert(Encoding.Unicode, Encoding.UTF8, utf16Bytes);
+            // var utf8Path = Encoding.Default.GetString(utf8Bytes);
+            // Utils.ShowError(profiler.SaveVirtualDeviceFile(ref profileBatch, utf8Path));
+
+            // Disconnect from the laser profiler
             profiler.Disconnect();
+            Console.WriteLine("Disconnected from the profiler successfully.");
+            Console.WriteLine("Press any key to exit ...");
             Console.ReadKey();
             return 0;
         }
-
-        var userSet = profiler.CurrentUserSet();
-
-        SetParameters(userSet);
-
-        int dataWidth = 0;
-        // Get the number of data points in each profile
-        Utils.ShowError(userSet.GetIntValue(MMind.Eye.ScanSettings.DataPointsPerProfile.Name,
-                                             ref dataWidth));
-        int captureLineCount = 0;
-        // Get the current value of the "Scan Line Count" parameter
-        userSet.GetIntValue(MMind.Eye.ScanSettings.ScanLineCount.Name,
-                                   ref captureLineCount);
-
-        // Define a ProfileBatch object to store the profile data
-        var profileBatch = new ProfileBatch((ulong)dataWidth);
-
-        int dataAcquisitionTriggerSource = 0;
-        Utils.ShowError(userSet.GetEnumValue(MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Name, ref dataAcquisitionTriggerSource));
-        bool isSoftwareTrigger = dataAcquisitionTriggerSource == (int)MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Value.Software;
-
-        // Acquire profile data without using callback
-        if (!AcquireProfileData(profiler, profileBatch, captureLineCount, dataWidth, isSoftwareTrigger))
-            return -1;
-
-        // // Acquire the profile data using the callback function
-        //if (!AcquireProfileDataUsingCallback(profiler, ref profileBatch, isSoftwareTrigger))
-        //return -1;
-
-        if (profileBatch.CheckFlag(ProfileBatch.BatchFlag.Incomplete))
-            Console.WriteLine("Part of the batch's data is lost, the number of valid profiles is: {0}", profileBatch.ValidHeight());
-
-        Console.WriteLine("Save the depth map and the intensity image.");
-        SaveMap(profileBatch, "Depth.tiff");
-        // profileBatch.GetDepthMap().Save("Depth.tiff"); // Using member function to save the depth map as 4-channels of 8 bits per pixel image.
-        profileBatch.GetIntensityImage().Save("Intensity.png");
-        Utils.SavePointCloud(profileBatch, userSet, isOrganized: true);
-
-        // Uncomment the following line to save a virtual device file using the ProfileBatch profileBatch
-        // acquired.
-        // var filePath = "test.mraw";
-        // byte[] utf16Bytes = Encoding.Unicode.GetBytes(filePath);
-        // byte[] utf8Bytes = Encoding.Convert(Encoding.Unicode, Encoding.UTF8, utf16Bytes);
-        // var utf8Path = Encoding.Default.GetString(utf8Bytes);
-        // Utils.ShowError(profiler.SaveVirtualDeviceFile(ref profileBatch, utf8Path));
-
-        // Disconnect from the laser profiler
-        profiler.Disconnect();
-        Console.WriteLine("Disconnected from the profiler successfully.");
-        Console.WriteLine("Press any key to exit ...");
-        Console.ReadKey();
-        return 0;
     }
 }

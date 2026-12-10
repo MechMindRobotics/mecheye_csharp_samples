@@ -4,6 +4,34 @@ This documentation provides descriptions of Mech-Eye API C# samples for Mech-Eye
 
 If you have any questions or have anything to share, feel free to post on the [Mech-Mind Online Community](https://community.mech-mind.com/). The community also contains a [specific category for development with Mech-Eye SDK](https://community.mech-mind.com/c/mech-eye-sdk-development/19).
 
+## Device Lifetime
+
+Since SDK 2.7.0, `Profiler` and `VirtualProfiler` implement `IDisposable`. Release every owned profiler with `using` or `Dispose()` before the application exits, including after connection failure, an early return, or an exception.
+
+`Disconnect()` closes the connection; it does not destroy the native profiler object. Automatic garbage collection and finalizers do not guarantee cleanup before application exit.
+
+Multi-device connection helpers own devices until they return: failed connections are disposed immediately, and an exception rolls back all devices not yet returned. The caller owns and must dispose every device in the returned list.
+
+```csharp
+var profiler = new Profiler();
+using (profiler)
+{
+    try
+    {
+        if (!Utils.FindAndConnect(ref profiler))
+            return;
+
+        // Use the profiler here.
+    }
+    finally
+    {
+        profiler.Disconnect();
+    }
+} // Dispose runs here on normal return or an exception.
+```
+
+Finish acquisition, callback handling and application tasks before releasing the device. Do not use a disposed device. For multiple profilers, dispose each returned device in a `finally` block and wait for asynchronous work before leaving the application entry point.
+
 ## Sample List
 
 Samples are divided into the following categories: **Basic**, **Advanced**, **Util**, and **Calibration**.
@@ -17,18 +45,18 @@ The samples marked with `(OpenCV)` require [Emgu.CV.runtime.windows](https://www
 
 * **Basic**
   * [TriggerWithSoftwareAndFixedRate](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Basic/TriggerWithSoftwareAndFixedRate) `(OpenCV)`  
-    Trigger data acquisition with signals input from software, trigger line scans at a fixed rate, and then retrieve and save the acquired data.
+    Trigger data acquisition with the software + fixed rate method, and then retrieve and save the acquired data.
   * [TriggerWithExternalDeviceAndFixedRate](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Basic/TriggerWithExternalDeviceAndFixedRate) `(OpenCV)`  
-    Trigger data acquisition with signals input from the external device, trigger line scans at a fixed rate, and then retrieve and save the acquired data.
+    Trigger data acquisition with the external + fixed rate method, and then retrieve and save the acquired data.
   * [TriggerWithSoftwareAndEncoder](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Basic/TriggerWithSoftwareAndEncoder) `(OpenCV)`  
-    Trigger data acquisition with signals input from software, trigger line scans with signals input from the encoder, and then retrieve and save the acquired data.
+    Trigger data acquisition with the software + encoder method, and then retrieve and save the acquired data.
   * [TriggerWithExternalDeviceAndEncoder](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Basic/TriggerWithExternalDeviceAndEncoder) `(OpenCV)`  
-    Trigger data acquisition with signals input from the external device, trigger line scans with signals input from the encoder, and then retrieve and save the acquired data.
+    Trigger data acquisition with the external + encoder method, and then retrieve and save the acquired data.
   * [TriggerNonStopAcquisition](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Basic/TriggerNonStopAcquisition) `(OpenCV)`  
-    Trigger non-stop acquisition, and then retrieve and save the acquired data.
+    Trigger a continuous scan of the target object, and then retrieve and save the acquired data.
 * **Advanced**
   * [TriggerMultipleProfilersSimultaneously](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Advanced/TriggerMultipleProfilersSimultaneously) `(OpenCV)`  
-    Trigger multiple laser profilers to acquire data asynchronously and retrieve the acquired data.
+    Trigger multiple laser profilers to acquire data asynchronously, and then retrieve and save the acquired data.
   * [BlindSpotFiltering](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Advanced/BlindSpotFiltering) `(OpenCV)`  
     Detect and remove the false data caused by blind spots and obtain the filtered profile data.
   * [NoiseRemoval](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Advanced/NoiseRemoval) `(OpenCV)`  
@@ -41,6 +69,8 @@ The samples marked with `(OpenCV)` require [Emgu.CV.runtime.windows](https://www
     Define and register the callback function for monitoring laser profiler events.
   * [UseVirtualDevice](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Advanced/UseVirtualDevice) `(OpenCV)`  
     Acquire the profile data stored in a virtual device, generate the intensity image and depth map, and save the images.
+  * [WarmUp](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Advanced/WarmUp) `(OpenCV)`  
+    Warm up the device.
 * **Util**
   * [RenderDepthMap](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Util/RenderDepthMap) `(OpenCV)`  
       Obtain and save the depth map rendered with the jet color scheme.
@@ -51,8 +81,12 @@ The samples marked with `(OpenCV)` require [Emgu.CV.runtime.windows](https://www
   * [HandleNanAndNegativeInDepth](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Util/HandleNanAndNegativeInDepth) `(OpenCV)`  
     Trigger data acquisition and handle NaN and negative values in depth data.
 * **Calibration**
+  * [MoveDirVecCalibration](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Calibration/MoveDirVecCalibration) `(OpenCV)`  
+    Calibrate the movement direction vector for a single laser profiler, and output calibration results and alignment parameters for subsequent stitching.
   * [MultipleProfilersCalibration](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Calibration/MultipleProfilersCalibration) `(OpenCV)`  
     Calibrate multiple profilers that simultaneously scan the same target object, and output the calibration results and errors, stitching results, the stitched depth map, and the stitched point cloud.
+  * [WidthExpansionCalibration](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Calibration/WidthExpansionCalibration) `(OpenCV)`  
+    Perform width-expansion calibration and stitching for a single laser profiler, and output calibration results and stitching results.
 
 ## Build the Samples
 
