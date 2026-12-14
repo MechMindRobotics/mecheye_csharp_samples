@@ -10,33 +10,41 @@ class MultipleCamerasCaptureSequentially
     static int Main()
     {
         var cameraList = Utils.FindAndConnectMultiCamera();
-
-        if (cameraList.Count == 0)
+        try
         {
-            Console.WriteLine("No cameras connected.");
+
+            if (cameraList.Count == 0)
+            {
+                Console.WriteLine("No cameras connected.");
+                Console.ReadKey();
+                return 0;
+            }
+
+            if (!Utils.ConfirmCapture3D())
+            {
+                foreach (var camera in cameraList)
+                    camera.Disconnect();
+                return 0;
+            }
+
+            // Start capturing images
+            foreach (var camera in cameraList)
+            {
+                var cameraInfo = new CameraInfo();
+                Utils.ShowError(camera.GetCameraInfo(ref cameraInfo));
+                Capture(camera, cameraInfo.SerialNumber);
+                camera.Disconnect();
+            }
+
+            Console.WriteLine("Press any key to exit ...");
             Console.ReadKey();
             return 0;
         }
-
-        if (!Utils.ConfirmCapture3D())
+        finally
         {
             foreach (var camera in cameraList)
-                camera.Disconnect();
-            return 0;
+                camera.Dispose();
         }
-
-        // Start capturing images
-        foreach (var camera in cameraList)
-        {
-            var cameraInfo = new CameraInfo();
-            Utils.ShowError(camera.GetCameraInfo(ref cameraInfo));
-            Capture(camera, cameraInfo.SerialNumber);
-            camera.Disconnect();
-        }
-
-        Console.WriteLine("Press any key to exit ...");
-        Console.ReadKey();
-        return 0;
     }
 
     static void Capture(Camera camera, string suffix)

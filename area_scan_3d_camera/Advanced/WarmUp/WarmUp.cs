@@ -48,36 +48,39 @@ class WarmUp
         };
 
         var camera = new Camera();
-        if (!Utils.FindAndConnect(ref camera))
-            return -1;
-
-        CameraInfo cameraInfo = new CameraInfo();
-        Utils.ShowError(camera.GetCameraInfo(ref cameraInfo));
-        Utils.PrintCameraInfo(cameraInfo);
-
-        if (!userSetWarmupTime)
+        using (camera)
         {
-            bool isUhpOrLsrs = cameraInfo.Model == "Mech-Eye LSR S" || cameraInfo.Model.Contains("Mech-Eye UHP");
-            warmupTimeMinutes = isUhpOrLsrs ? defaultWarmupMinutesOfUHPOrLSRS : defaultWarmupMinutes;
-            Console.WriteLine($"[Info] Detected {cameraInfo.Model}, warmup time set to {warmupTimeMinutes} minutes.");
+            if (!Utils.FindAndConnect(ref camera))
+                return -1;
+
+            CameraInfo cameraInfo = new CameraInfo();
+            Utils.ShowError(camera.GetCameraInfo(ref cameraInfo));
+            Utils.PrintCameraInfo(cameraInfo);
+
+            if (!userSetWarmupTime)
+            {
+                bool isUhpOrLsrs = cameraInfo.Model == "Mech-Eye LSR S" || cameraInfo.Model.Contains("Mech-Eye UHP");
+                warmupTimeMinutes = isUhpOrLsrs ? defaultWarmupMinutesOfUHPOrLSRS : defaultWarmupMinutes;
+                Console.WriteLine($"[Info] Detected {cameraInfo.Model}, warmup time set to {warmupTimeMinutes} minutes.");
+            }
+
+
+            if (!userSetSampleInterval)
+            {
+                bool isUhp = cameraInfo.Model.Contains("Mech-Eye UHP");
+                sampleIntervalSeconds = isUhp ? defaultIntervalSecondsOfUHP : defaultIntervalSeconds;
+                Console.WriteLine($"[Info] Detected {cameraInfo.Model}, warmup interval set to {sampleIntervalSeconds} minutes.");
+            }
+
+            SwitchUserSet(camera);
+            Console.WriteLine("Starting warmup for {0} minutes with {1} seconds interval.", warmupTimeMinutes, sampleIntervalSeconds);
+            TimeSpan captureTime = TimeSpan.FromMinutes(warmupTimeMinutes);
+            TimeSpan capturePeriod = TimeSpan.FromSeconds(sampleIntervalSeconds);
+            RunWarmup(camera, captureTime, capturePeriod);
+
+            Cleanup(camera);
+            return 0;
         }
-
-
-        if (!userSetSampleInterval)
-        {
-            bool isUhp = cameraInfo.Model.Contains("Mech-Eye UHP");
-            sampleIntervalSeconds = isUhp ? defaultIntervalSecondsOfUHP : defaultIntervalSeconds;
-            Console.WriteLine($"[Info] Detected {cameraInfo.Model}, warmup interval set to {sampleIntervalSeconds} minutes.");
-        }
-
-        SwitchUserSet(camera);
-        Console.WriteLine("Starting warmup for {0} minutes with {1} seconds interval.", warmupTimeMinutes, sampleIntervalSeconds);
-        TimeSpan captureTime = TimeSpan.FromMinutes(warmupTimeMinutes);
-        TimeSpan capturePeriod = TimeSpan.FromSeconds(sampleIntervalSeconds);
-        RunWarmup(camera, captureTime, capturePeriod);
-
-        Cleanup(camera);
-        return 0;
     }
 
     static void RunWarmup(Camera camera, TimeSpan totalDuration, TimeSpan interval)
@@ -86,44 +89,51 @@ class WarmUp
         int captureCount = 0;
         int intervalSeconds = (int)interval.TotalSeconds;
 
-        while (isRunning && DateTime.Now - start < totalDuration)
+        try
         {
-            if (!isCapturing)
+            while (isRunning && DateTime.Now - start < totalDuration)
             {
-                captureCount++;
-
-                isCapturing = true;
-                int localCaptureCount = captureCount;
-
-                currentCaptureThread = new Thread(() =>
+                if (!isCapturing)
                 {
-                    try
-                    {
-                        Capture(camera, localCaptureCount, intervalSeconds, totalDuration);
-                    }
-                    finally
-                    {
-                        isCapturing = false;
-                    }
-                });
-                currentCaptureThread.Start();
-            }
-            else
-            {
-                Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [Warning] Previous capture still running. Skipping this interval.");
-            }
+                    captureCount++;
 
-            TimeSpan slept = TimeSpan.Zero;
-            TimeSpan step = TimeSpan.FromMilliseconds(100);
-            while (isRunning && slept < interval)
-            {
-                Thread.Sleep(step);
-                slept += step;
+                    isCapturing = true;
+                    int localCaptureCount = captureCount;
+
+                    currentCaptureThread = new Thread(() =>
+                    {
+                        try
+                        {
+                            Capture(camera, localCaptureCount, intervalSeconds, totalDuration);
+                        }
+                        finally
+                        {
+                            isCapturing = false;
+                        }
+                    });
+                    currentCaptureThread.Start();
+                }
+                else
+                {
+                    Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [Warning] Previous capture still running. Skipping this interval.");
+                }
+
+                TimeSpan slept = TimeSpan.Zero;
+                TimeSpan step = TimeSpan.FromMilliseconds(100);
+                while (isRunning && slept < interval)
+                {
+                    Thread.Sleep(step);
+                    slept += step;
+                }
             }
         }
-
-        if (currentCaptureThread != null && currentCaptureThread.IsAlive)
-            currentCaptureThread.Join();
+        finally
+        {
+            // Join before Main's using scope can dispose the camera, including on a loop exception.
+            isRunning = false;
+            if (currentCaptureThread != null && currentCaptureThread.IsAlive)
+                currentCaptureThread.Join();
+        }
 
         Console.WriteLine("Warmup completed.");
     }

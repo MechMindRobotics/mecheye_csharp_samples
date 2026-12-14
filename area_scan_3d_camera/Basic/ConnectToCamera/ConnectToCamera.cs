@@ -38,20 +38,23 @@ class ConnectToCamera
         }
 
         var camera = new Camera();
-        var status = camera.Connect(cameraInfoList[inputIndex], 10000);
-
-        if (status.ErrorCode != (int)ErrorCode.MMIND_STATUS_SUCCESS)
+        using (camera)
         {
-            Utils.ShowError(status);
-            return -1;
+            var status = camera.Connect(cameraInfoList[inputIndex], 10000);
+
+            if (status.ErrorCode != (int)ErrorCode.MMIND_STATUS_SUCCESS)
+            {
+                Utils.ShowError(status);
+                return -1;
+            }
+
+            Console.WriteLine("Connected to the camera successfully.");
+
+            camera.Disconnect();
+            Console.WriteLine("Disconnected from the camera successfully.");
+            Console.WriteLine("Press any key to exit ...");
+            Console.ReadKey();
+            return 0;
         }
-
-        Console.WriteLine("Connected to the camera successfully.");
-
-        camera.Disconnect();
-        Console.WriteLine("Disconnected from the camera successfully.");
-        Console.WriteLine("Press any key to exit ...");
-        Console.ReadKey();
-        return 0;
     }
 }

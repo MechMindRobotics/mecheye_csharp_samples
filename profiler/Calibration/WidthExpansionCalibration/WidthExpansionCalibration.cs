@@ -1,5 +1,8 @@
-﻿/*
-With this sample, you can complete the calibration of the movement direction vector for a single laser profiler, obtain the calibrated movement direction vector, the corresponding reprojection error, and correction parameters for downstream processing (including depth maps and pixel offsets obtained from direction correction). The sample aims for engineering reproducibility and result acceptability, demonstrating a complete closed-loop process from acquisition to correction and back to the camera coordinate system.
+/*
+With this sample, you can complete the width expansion calibration for a single laser profiler,
+obtain the calibrated stitching parameters, and optionally verify the results through stitching.
+The sample demonstrates a complete closed-loop process from acquisition to calibration and
+optional stitching verification.
 */
 
 using System;
@@ -19,6 +22,7 @@ class WidthExpansionCalibration
 {
   private const int CV_8UC1 = 0;
   private const int CV_32FC1 = 5;
+  private static readonly Mutex mut = new Mutex();
 
   public static T GetInputNumber<T>() where T : IConvertible
   {
@@ -45,6 +49,24 @@ class WidthExpansionCalibration
     }
   }
 
+  public static T GetInputNumberOrDefault<T>(T defaultValue) where T : IConvertible
+  {
+    while (true)
+    {
+      string input = Console.ReadLine();
+      if (string.IsNullOrWhiteSpace(input))
+        return defaultValue;
+      try
+      {
+        return (T)Convert.ChangeType(input, typeof(T));
+      }
+      catch
+      {
+        Console.WriteLine($"Invalid input! Please enter a valid number.");
+      }
+    }
+  }
+
   // Set the calibration mode based on user input
   public static ProfilerCalibrationMode InputCalibType()
   {
@@ -61,14 +83,20 @@ class WidthExpansionCalibration
     }
   }
 
-  // Set the calibration mode based on user input
+  // Set the width expansion calibration type based on user input
   public static int InputWidthExpansionCalibType()
   {
     while (true)
     {
       Console.WriteLine("\nEnter the number that represents the movement axis:\n1: mmind::eye::WidthExpansionType::S\n2: mmind::eye::WidthExpansionType::Z\n3: mmind::eye::WidthExpansionType::Disorder");
       int input = GetInputNumber<int>();
-      return input;
+      switch (input)
+      {
+        case 1: return 0;
+        case 2: return 1;
+        case 3: return 2;
+        default: Console.WriteLine("Invalid input! Please enter 1, 2, or 3."); break;
+      }
     }
   }
 
@@ -101,23 +129,133 @@ class WidthExpansionCalibration
     Console.WriteLine($"\nerrorSource: {errorStatus.ErrorSource} {errorStatus.GroupID}");
   }
 
+  // Define the callback function for retrieving the profile data (used by AIO profiler)
+  private static void CallbackFunc(ref ProfileBatch batch, IntPtr pUser)
+  {
+    mut.WaitOne();
+    if (!batch.GetErrorStatus().IsOK())
+    {
+      Console.WriteLine("Error occurred during data acquisition.");
+      MMind.Eye.Utils.ShowError(batch.GetErrorStatus());
+    }
+    GCHandle handle = GCHandle.FromIntPtr(pUser);
+    var outputBatch = (handle.Target as ProfileBatch);
+    outputBatch.Append(batch);
+    mut.ReleaseMutex();
+  }
+
+  // Acquire profile data using callback (for AIO profiler)
+  public static bool AcquireProfileDataUsingCallback(Profiler profiler, ProfilerType profilerType,
+                                                     ref ProfileBatch profileBatch, bool isSoftwareTrigger)
+  {
+    profileBatch.Clear();
+
+    if (!MMind.Eye.Utils.TrySetCallbackRetrievalTimeout(profiler.CurrentUserSet(), profilerType, 60000))
+      return false;
+
+    if (Utils.IsAioProfiler(profilerType))
+    {
+      var status = profiler.CurrentUserSet().SetEnumValue("WorkMode", "ScanMode");
+      if (!status.IsOK())
+      {
+        MMind.Eye.Utils.ShowError(status);
+        return false;
+      }
+    }
+
+    // Register the callback function
+    GCHandle handle = GCHandle.Alloc(profileBatch);
+    try
+    {
+      IntPtr param = (IntPtr)handle;
+      var status = profiler.RegisterAcquisitionCallback(CallbackFunc, param);
+      if (!status.IsOK())
+      {
+        MMind.Eye.Utils.ShowError(status);
+        return false;
+      }
+
+      Console.WriteLine("Start data acquisition.");
+      status = profiler.StartAcquisition();
+      if (!status.IsOK())
+      {
+        MMind.Eye.Utils.ShowError(status);
+        return false;
+      }
+
+      if (isSoftwareTrigger)
+      {
+        status = profiler.TriggerSoftware();
+        if (!status.IsOK())
+        {
+          MMind.Eye.Utils.ShowError(status);
+          return false;
+        }
+      }
+
+      while (true)
+      {
+        mut.WaitOne();
+        if (profileBatch.Height() == 0)
+        {
+          mut.ReleaseMutex();
+          Thread.Sleep(500);
+        }
+        else
+        {
+          mut.ReleaseMutex();
+          break;
+        }
+      }
+
+      Console.WriteLine("Stop data acquisition.");
+      status = profiler.StopAcquisition();
+      if (!status.IsOK())
+        MMind.Eye.Utils.ShowError(status);
+      return status.IsOK();
+    }
+    finally
+    {
+      handle.Free();
+    }
+  }
+
   // Acquire profile data from a profiler
   public static bool AcquireProfileData(Profiler profiler, ref ProfileBatch totalBatch, int captureLineCount, int dataWidth, bool isSoftwareTrigger)
   {
     Console.WriteLine("Start data acquisition.");
-    ErrorStatus status = profiler.StartAcquisition();
-    if (!status.IsOK())
     {
-      MMind.Eye.Utils.ShowError(status);
+      var profilerType = new ProfilerType();
+      var status = profiler.GetProfilerType(ref profilerType);
+      if (!status.IsOK())
+      {
+        MMind.Eye.Utils.ShowError(status);
+        return false;
+      }
+      if (Utils.IsAioProfiler(profilerType))
+      {
+        status = profiler.CurrentUserSet().SetEnumValue("WorkMode", "ScanMode");
+        if (!status.IsOK())
+        {
+          MMind.Eye.Utils.ShowError(status);
+          return false;
+        }
+      }
+    }
+
+    var status2 = profiler.StartAcquisition();
+    if (!status2.IsOK())
+    {
+      MMind.Eye.Utils.ShowError(status2);
       return false;
     }
 
     if (isSoftwareTrigger)
     {
-      status = profiler.TriggerSoftware();
-      if (!status.IsOK())
+      status2 = profiler.TriggerSoftware();
+      if (!status2.IsOK())
       {
-        MMind.Eye.Utils.ShowError(status);
+        MMind.Eye.Utils.ShowError(status2);
         return false;
       }
     }
@@ -127,8 +265,8 @@ class WidthExpansionCalibration
     while (totalBatch.Height() < (ulong)captureLineCount)
     {
       ProfileBatch batch = new ProfileBatch((ulong)dataWidth);
-      status = profiler.RetrieveBatchData(ref batch);
-      if (status.IsOK())
+      status2 = profiler.RetrieveBatchData(ref batch);
+      if (status2.IsOK())
       {
         if (!totalBatch.Append(batch))
           break;
@@ -136,16 +274,75 @@ class WidthExpansionCalibration
       }
       else
       {
-        MMind.Eye.Utils.ShowError(status);
+        MMind.Eye.Utils.ShowError(status2);
         return false;
       }
     }
 
     Console.WriteLine("Stop data acquisition.");
-    status = profiler.StopAcquisition();
-    if (!status.IsOK())
-      MMind.Eye.Utils.ShowError(status);
-    return status.IsOK();
+    status2 = profiler.StopAcquisition();
+    if (!status2.IsOK())
+      MMind.Eye.Utils.ShowError(status2);
+    return status2.IsOK();
+  }
+
+  private static bool TryGetProfilerRoi(UserSet userSet, ProfilerType profilerType, out ProfileROI roiValue)
+  {
+    roiValue = new ProfileROI();
+    if (MMind.Eye.Utils.IsAioProfiler(profilerType))
+    {
+      double widthInMM = 0;
+      double heightInMM = 0;
+      double offsetXInMM = 0;
+      var status = userSet.GetFloatValue("WidthInMM", ref widthInMM);
+      if (!status.IsOK())
+      {
+        MMind.Eye.Utils.ShowError(status);
+        return false;
+      }
+      var availableParameterNames = new List<string>();
+      status = userSet.GetAvailableParameterNames(ref availableParameterNames);
+      if (!status.IsOK())
+      {
+        MMind.Eye.Utils.ShowError(status);
+        return false;
+      }
+      bool dynamicROIEnabled = false;
+      if (availableParameterNames.Contains("DynamicROIControlEnable"))
+      {
+        status = userSet.GetBoolValue("DynamicROIControlEnable", ref dynamicROIEnabled);
+        if (!status.IsOK())
+        {
+          MMind.Eye.Utils.ShowError(status);
+          return false;
+        }
+      }
+      string heightParameterName = dynamicROIEnabled ? "DynamicROIHeightInMM" : "HeightInMM";
+      status = userSet.GetFloatValue(heightParameterName, ref heightInMM);
+      if (!status.IsOK())
+      {
+        MMind.Eye.Utils.ShowError(status);
+        return false;
+      }
+      status = userSet.GetFloatValue("OffsetXInMM", ref offsetXInMM);
+      if (!status.IsOK())
+      {
+        MMind.Eye.Utils.ShowError(status);
+        return false;
+      }
+      roiValue.Width = widthInMM;
+      roiValue.Height = heightInMM;
+      roiValue.XAxisCenter = offsetXInMM + widthInMM / 2;
+      return true;
+    }
+
+    var roiStatus = userSet.GetProfileRoiValue(MMind.Eye.ProfileROISettings.ROI.Name, ref roiValue);
+    if (!roiStatus.IsOK())
+    {
+      MMind.Eye.Utils.ShowError(roiStatus);
+      return false;
+    }
+    return true;
   }
 
   // Get device information and interact with the user for additional parameters
@@ -161,32 +358,30 @@ class WidthExpansionCalibration
     }
     MMind.Eye.Utils.PrintProfilerInfo(profilerInfo);
 
-    // Get X xResolution
-    double xResolution = 0;
-    status = userSet.GetFloatValue(MMind.Eye.PointCloudResolutions.XAxisResolution.Name, ref xResolution);
+    var profilerType = new ProfilerType();
+    status = profiler.GetProfilerType(ref profilerType);
     if (!status.IsOK())
     {
       MMind.Eye.Utils.ShowError(status);
       return null;
     }
 
-    // Get Y Resolution
-    double yResolution = 0;
-    status = userSet.GetFloatValue(MMind.Eye.PointCloudResolutions.YResolution.Name, ref yResolution);
-    if (!status.IsOK())
+    if (MMind.Eye.Utils.IsAioProfiler(profilerType))
     {
-      MMind.Eye.Utils.ShowError(status);
-      return null;
+      status = userSet.SetEnumValue("WorkMode", "ScanMode");
+      if (!status.IsOK())
+      {
+        MMind.Eye.Utils.ShowError(status);
+        return null;
+      }
     }
+
+    if (!MMind.Eye.Utils.TryGetProfilerResolution(userSet, profilerType, out double xResolution, out double yResolution))
+      return null;
 
     // get Profile ROI
-    ProfileROI roiValue = new ProfileROI();
-    status = userSet.GetProfileRoiValue(MMind.Eye.ProfileROISettings.ROI.Name, ref roiValue);
-    if (!status.IsOK())
-    {
-      MMind.Eye.Utils.ShowError(status);
+    if (!TryGetProfilerRoi(userSet, profilerType, out ProfileROI roiValue))
       return null;
-    }
 
     Console.WriteLine("\nEnter the downsampling interval in the X direction: ");
     uint downsampleX = GetInputNumber<uint>();
@@ -223,65 +418,92 @@ class WidthExpansionCalibration
   public static ProfilerImage CaptureAsync(Profiler profiler)
   {
     ProfilerInfo profilerInfo = new ProfilerInfo();
-    MMind.Eye.Utils.ShowError(profiler.GetProfilerInfo(ref profilerInfo));
+    ErrorStatus status = profiler.GetProfilerInfo(ref profilerInfo);
+    if (!status.IsOK())
+    {
+      MMind.Eye.Utils.ShowError(status);
+      return null;
+    }
 
-    // Select "calib" user set to capture image.
+    var profilerType = new ProfilerType();
+    status = profiler.GetProfilerType(ref profilerType);
+    if (!status.IsOK())
+    {
+      MMind.Eye.Utils.ShowError(status);
+      return null;
+    }
+
     string calibSetting = "calib";
-    UserSetManager userSetManager = profiler.UserSetManager();
-    string successMessage = $"Set current set as the \"{calibSetting}\" user set.";
-    MMind.Eye.Utils.ShowError(userSetManager.SelectUserSet(calibSetting), successMessage);
-
     UserSet userSet = profiler.CurrentUserSet();
+    if (MMind.Eye.Utils.IsSplitProfiler(profilerType))
+    {
+      UserSetManager userSetManager = profiler.UserSetManager();
+      string successMessage = $"Set current set as the \"{calibSetting}\" user set.";
+      status = userSetManager.SelectUserSet(calibSetting);
+      if (!status.IsOK())
+      {
+        MMind.Eye.Utils.ShowError(status, successMessage);
+        return null;
+      }
+      userSet = profiler.CurrentUserSet();
+    }
+    else if (MMind.Eye.Utils.IsAioProfiler(profilerType))
+    {
+      status = userSet.SetEnumValue("WorkMode", "ScanMode");
+      if (!status.IsOK())
+      {
+        MMind.Eye.Utils.ShowError(status);
+        return null;
+      }
+    }
 
-    int dataWidth = 0;
-    MMind.Eye.Utils.ShowError(userSet.GetIntValue(MMind.Eye.ScanSettings.DataPointsPerProfile.Name, ref dataWidth));
-    int captureLineCount = 0;
-    userSet.GetIntValue(MMind.Eye.ScanSettings.ScanLineCount.Name, ref captureLineCount);
+    if (!MMind.Eye.Utils.TryGetProfilerDimensions(userSet, profilerType, out int dataWidth, out int captureLineCount))
+      return null;
 
     ProfileBatch profileBatch = new ProfileBatch((ulong)dataWidth);
 
-    int dataAcquisitionTriggerSource = 0;
-    MMind.Eye.Utils.ShowError(userSet.GetEnumValue(MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Name, ref dataAcquisitionTriggerSource));
-
-    //// Adjust the "Trigger Delay" appropriately to avoid interference between devices and ensure
-    /// optimal imaging performance.
-    // showError(userSet.setEnumValue(mmind::eye::trigger_settings::TriggerDelay::name, 100));
-    bool isSoftwareTrigger = dataAcquisitionTriggerSource == (int)MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Value.Software;
-
-    if (!AcquireProfileData(profiler, ref profileBatch, captureLineCount, dataWidth, isSoftwareTrigger))
+    if (!MMind.Eye.Utils.TryGetProfilerTriggerSource(userSet, profilerType, out int dataAcquisitionTriggerSource))
       return null;
+
+    bool isSoftwareTrigger = dataAcquisitionTriggerSource == 0;
+
+    if (MMind.Eye.Utils.IsSplitProfiler(profilerType))
+    {
+      // Split-type profiler: acquire profile data without using callback
+      if (!AcquireProfileData(profiler, ref profileBatch, captureLineCount, dataWidth, isSoftwareTrigger))
+        return null;
+    }
+    else
+    {
+      // AIO profiler: acquire the profile data using the callback function
+      if (!AcquireProfileDataUsingCallback(profiler, profilerType, ref profileBatch, isSoftwareTrigger))
+        return null;
+    }
 
     if (profileBatch.CheckFlag(ProfileBatch.BatchFlag.Incomplete))
       Console.WriteLine($"Part of the batch's data is lost, the number of valid profiles is: {profileBatch.ValidHeight()}.");
 
-    var depthMap = profileBatch.GetDepthMap();
-    var intensityImage = profileBatch.GetIntensityImage();
-
     ProfilerImage result = new ProfilerImage();
     ImageWrapper imgDepth = new ImageWrapper
     {
-      Data = depthMap.Data(),
+      Data = profileBatch.GetDepthMap().Data(),
       Rows = captureLineCount,
       Cols = dataWidth,
       Type = 5
     };
     ImageWrapper imgIntensity = new ImageWrapper
     {
-      Data = intensityImage.Data(),
+      Data = profileBatch.GetIntensityImage().Data(),
       Rows = captureLineCount,
       Cols = dataWidth,
       Type = 0
     };
     result.Depth = imgDepth.Clone();
     result.Intensity = imgIntensity.Clone();
-
-    GC.KeepAlive(depthMap);
-    GC.KeepAlive(intensityImage);
     return result;
   }
 
-  /* Discovers and connects multiple Mech-Eye 3D Laser Profilers for calibration.
-  * Ensures that all connected profilers are of the same model for calibration.*/
+  /* Discovers and connects a Mech-Eye 3D Laser Profiler for calibration.*/
   public static Profiler FindAndConnectProfilerForCalibration()
   {
     Console.WriteLine("Find Mech-Eye 3D Laser Profilers...\n");
@@ -299,9 +521,9 @@ class WidthExpansionCalibration
       MMind.Eye.Utils.PrintProfilerInfo(profilerInfoList[i]);
     }
 
+    Console.WriteLine("Please enter the device index you want to choose as major profiler: ");
     string str = Console.ReadLine();
     int index = 0;
-    Console.WriteLine("Please enter the device index you want to choose as major profiler: ");
 
     if (Regex.IsMatch(str, @"^\d+$") && int.Parse(str) < profilerInfoList.Count)
     {
@@ -309,10 +531,10 @@ class WidthExpansionCalibration
     }
     else
     {
-      Console.WriteLine("Input invalid. Please enter the device index you want to connect (Automatically connect to Profiler 0.): ");
+      Console.WriteLine("Input invalid. (Automatically connect to Profiler 0.)");
     }
 
-    // Connect to selected profilers
+    // Connect to selected profiler
     var profiler = new Profiler();
 
     ErrorStatus status = profiler.Connect(profilerInfoList[index]);
@@ -369,10 +591,17 @@ class WidthExpansionCalibration
       if (flag == true)
       {
         firstImage = CaptureAsync(profilerOpt);
+        if (firstImage == null)
+          return false;
         flag = false;
       }
       else
-        profilerImages.Add(CaptureAsync(profilerOpt));
+      {
+        var image = CaptureAsync(profilerOpt);
+        if (image == null)
+          return false;
+        profilerImages.Add(image);
+      }
     }
     return true;
   }
@@ -410,208 +639,220 @@ class WidthExpansionCalibration
 
     // Choose the device for calibration
     var profilerOpt = FindAndConnectProfilerForCalibration();
-
-    if (profilerOpt == null)
+    using (profilerOpt)
     {
-      Console.WriteLine("No profilers connected.");
-      return -1;
-    }
 
-    // Get the major device Info by retrieving user input
-    Console.WriteLine("\nGet the major deviceInfo");
-    var majorDeviceInfo = GetDeviceInfo(profilerOpt);
+        if (profilerOpt == null)
+        {
+          Console.WriteLine("No profilers connected.");
+          return -1;
+        }
 
-    // Get the major profiler info
-    var majorProfilerInfo = new ProfilerInfo();
-    var status = profilerOpt.GetProfilerInfo(ref majorProfilerInfo);
-    if (!status.IsOK())
-    {
-      MMind.Eye.Utils.ShowError(status);
-      return -1;
-    }
+        // Get the major device Info by retrieving user input
+        Console.WriteLine("\nGet the major deviceInfo");
+        var majorDeviceInfo = GetDeviceInfo(profilerOpt);
+        if (majorDeviceInfo == null)
+          return -1;
 
-    // Configure calibration parameters
-    var targetPoses = new List<TargetPose>();
-    var targetPose = new TargetPose();
-    bool continuePoseProcess = false;
+        // Get the major profiler info
+        var majorProfilerInfo = new ProfilerInfo();
+        var status = profilerOpt.GetProfilerInfo(ref majorProfilerInfo);
+        if (!status.IsOK())
+        {
+          MMind.Eye.Utils.ShowError(status);
+          return -1;
+        }
 
-    while (!continuePoseProcess)
-    {
-      Console.WriteLine("\nEnter the distance between targets: ");
-      targetPose.TranslateDistance = GetInputNumber<float>();
+        // Configure calibration parameters
+        var targetPoses = new List<TargetPose>();
+        var targetPose = new TargetPose();
+        bool continuePoseProcess = false;
 
-      Console.WriteLine("\nEnter the rotation angle between targets:");
-      targetPose.RotateAngleInDegree = GetInputNumber<float>();
+        while (!continuePoseProcess)
+        {
+          Console.WriteLine("\nEnter the distance between targets: ");
+          targetPose.TranslateDistance = GetInputNumberOrDefault<float>(0);
 
-      Console.WriteLine("\nEnter the rotation radius between targets: ");
-      targetPose.RotateRadius = GetInputNumber<float>();
+          Console.WriteLine("\nEnter the rotation angle between targets:");
+          targetPose.RotateAngleInDegree = GetInputNumberOrDefault<float>(0);
 
-      // Show the input values for confirmation
-      Console.WriteLine("\nYou entered the following values:");
-      Console.WriteLine($"Distance:  {targetPose.TranslateDistance}");
-      Console.WriteLine($"Rotation Angle: {targetPose.RotateAngleInDegree}");
-      Console.WriteLine($"Rotation Radius:  {targetPose.RotateRadius}");
+          Console.WriteLine("\nEnter the rotation radius between targets: ");
+          targetPose.RotateRadius = GetInputNumberOrDefault<float>(0);
 
-      // Ask user if they want to continue or reinput
-      Console.Write("\nContinue with the process? (y to continue, any other key to reinput):");
-      string choice = Console.ReadLine();
-      continuePoseProcess = (choice?.ToLower() == "y");
-    }
+          // Show the input values for confirmation
+          Console.WriteLine("\nYou entered the following values:");
+          Console.WriteLine($"Distance:  {targetPose.TranslateDistance}");
+          Console.WriteLine($"Rotation Angle: {targetPose.RotateAngleInDegree}");
+          Console.WriteLine($"Rotation Radius:  {targetPose.RotateRadius}");
 
-    // Set the calib mode
-    var calibMode = InputCalibType();
+          // Ask user if they want to continue or reinput
+          Console.Write("\nContinue with the process? (y to continue, any other key to reinput):");
+          string choice = Console.ReadLine();
+          continuePoseProcess = (choice?.ToLower() == "y");
+        }
 
-    // Set the transform axis
-    var transformAxis = InputTargetTransformAxis();
+        // Set the calib mode
+        var calibMode = InputCalibType();
 
-    // Set the translation/rotation axis parameters based on the calibration mode type
-    targetPose.Mode = calibMode;
+        // Set the transform axis
+        var transformAxis = InputTargetTransformAxis();
 
-    switch (calibMode)
-    {
-      case ProfilerCalibrationMode.Wide:
-        targetPose.TranslateAxis = (TargetTranslateAxis)((int)transformAxis);
-        targetPose.RotateAxis = TargetRotateAxis.NullAxis;
-        break;
+        // Set the translation/rotation axis parameters based on the calibration mode type
+        targetPose.Mode = calibMode;
 
-      case ProfilerCalibrationMode.Angle:
-        targetPose.RotateAxis = (TargetRotateAxis)((int)transformAxis);
-        targetPose.TranslateAxis = TargetTranslateAxis.NullAxis;
-        break;
-    }
-    targetPoses.Add(targetPose);
+        switch (calibMode)
+        {
+          case ProfilerCalibrationMode.Wide:
+            targetPose.TranslateAxis = (TargetTranslateAxis)((int)transformAxis);
+            targetPose.RotateAxis = TargetRotateAxis.NullAxis;
+            break;
 
-    int widthExpansionType = InputWidthExpansionCalibType();
+          case ProfilerCalibrationMode.Angle:
+            targetPose.RotateAxis = (TargetRotateAxis)((int)transformAxis);
+            targetPose.TranslateAxis = TargetTranslateAxis.NullAxis;
+            break;
+        }
+        targetPoses.Add(targetPose);
 
-    var refPositionBiases = new List<RefPositionBias>();
+        int widthExpansionType = InputWidthExpansionCalibType();
 
-    Console.WriteLine("\n++++++++++++++++++++++Starting calibration+++++++++++++++++++++++++");
+        var refPositionBiases = new List<RefPositionBias>();
 
-    var minorImages = new List<ProfilerImage>();
+        Console.WriteLine("\n++++++++++++++++++++++Starting calibration+++++++++++++++++++++++++");
 
-    // Start to capture images for calibration
-    if (!CaptureImages(profilerOpt, out minorImages, out ProfilerImage majorImage))
-    {
-      Console.WriteLine("Failed to capture sufficient images for calibration.\n;");
-      return -1;
-    }
+        var minorImages = new List<ProfilerImage>();
 
-    for (int i = 0; i < minorImages.Count(); i++)
-    {
-      RefPositionBias bias = new RefPositionBias();
-      bias.GroupID = (uint)i;
-      Console.WriteLine("\nInput reference position bias X(mm): ");
-      float a = GetInputNumber<float>();
-      Console.WriteLine("\nInput reference position bias Y (mm): ");
-      float b = GetInputNumber<float>();
-      Console.WriteLine("\nInput reference position bias Z (mm): ");
-      float c = GetInputNumber<float>();
-      bias.Bias = (a, b, c);
-      refPositionBiases.Add(bias);
-    }
+        // Start to capture images for calibration
+        if (!CaptureImages(profilerOpt, out minorImages, out ProfilerImage majorImage))
+        {
+          Console.WriteLine("Failed to capture sufficient images for calibration.\n;");
+          return -1;
+        }
 
-    var calibInstance = new ProfilerCalibrationInterfaces();
+        for (int i = 0; i < minorImages.Count(); i++)
+        {
+          RefPositionBias bias = new RefPositionBias();
+          bias.GroupID = (uint)i;
+          Console.WriteLine("\nInput reference position bias X(mm): ");
+          float a = GetInputNumber<float>();
+          Console.WriteLine("\nInput reference position bias Y (mm): ");
+          float b = GetInputNumber<float>();
+          Console.WriteLine("\nInput reference position bias Z (mm): ");
+          float c = GetInputNumber<float>();
+          bias.Bias = (a, b, c);
+          refPositionBiases.Add(bias);
+        }
 
-    calibInstance.SetCalibCameraModel(majorProfilerInfo.DeviceName);
+        var calibInstance = new ProfilerCalibrationInterfaces();
 
-    calibInstance.SetMajorDeviceInfo(majorDeviceInfo);
+        calibInstance.SetCalibCameraModel(majorProfilerInfo.Model);
 
-    calibInstance.SetCalibTargetSize(targetSize);
+        calibInstance.SetMajorDeviceInfo(majorDeviceInfo);
 
-    calibInstance.SetCalibTargetPoses(targetPoses);
+        calibInstance.SetCalibTargetSize(targetSize);
 
-    var errorStatus = calibInstance.CalibrateSingleProfilerWidthExpansion(majorImage.Depth, minorImages[0].Depth, refPositionBiases, out List<StitchParams> results, default, false);
-    if (!errorStatus.IsOK())
-    {
-      PrintError(errorStatus);
-      return -1;
-    }
+        calibInstance.SetCalibTargetPoses(targetPoses);
 
-    Console.WriteLine("\nCalibration completed successfully.");
+        var errorStatus = calibInstance.CalibrateSingleProfilerWidthExpansion(majorImage.Depth, minorImages[0].Depth, refPositionBiases, out List<StitchParams> results, default, false);
+        if (!errorStatus.IsOK())
+        {
+          PrintError(errorStatus);
+          return -1;
+        }
 
-    // saveCalibFiles
-    string filePath;
-    while (true)
-    {
-      Console.Write("Enter the path to save the calibration files (please use English characters for " +
-                   "the path): ");
+        Console.WriteLine("\nCalibration completed successfully.");
 
-      filePath = Console.ReadLine();
+        // saveCalibFiles
+        string filePath;
+        while (true)
+        {
+          Console.Write("Enter the path to save the calibration files (please use English characters for " +
+                       "the path): ");
 
-      if (string.Equals(filePath, "q", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(filePath, "exit", StringComparison.OrdinalIgnoreCase))
-      {
-        Console.WriteLine("The user has exited the program.");
+          filePath = Console.ReadLine();
+
+          if (string.Equals(filePath, "q", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(filePath, "exit", StringComparison.OrdinalIgnoreCase))
+          {
+            Console.WriteLine("The user has exited the program.");
+            return 0;
+          }
+
+          if (string.IsNullOrEmpty(filePath))
+          {
+            if (filePath == null)
+            {
+              Console.WriteLine("The filePath is not set.");
+            }
+            else if (filePath.Length == 0)
+            {
+              Console.WriteLine("The filePath is empty.");
+            }
+            continue;
+          }
+          break;
+        }
+
+        bool saveSuccess = calibInstance.SaveCalibFiles(true, filePath);
+        if (!saveSuccess)
+        {
+          Console.WriteLine($"Error: Failed to save calibration files! Please ensure the target folder exists at {filePath} and you have write permissions.");
+          return -1;
+        }
+
+        Console.WriteLine($"Files saved successfully. Path: {filePath}");
+
+
+        // Optional stitching verification
+        Console.WriteLine("\nProceed with stitching verification? (y/Y to continue): ");
+        string option;
+        option = Console.ReadLine();
+
+        if (option == "y" || option == "Y")
+        {
+          FusionResult fusionResult = new FusionResult();
+
+          ImageInfo majorImageInfo = new ImageInfo();
+          majorImageInfo.SetProfilerImage(majorImage);
+          majorImageInfo.ROISizeWidth = majorDeviceInfo.ROISize.X;
+          majorImageInfo.ROISizeHeight = majorDeviceInfo.ROISize.Y;
+          majorImageInfo.ROICenterX = majorDeviceInfo.ROICenter.X;
+          majorImageInfo.ROICenterY = majorDeviceInfo.ROICenter.Y;
+
+          var minorImageInfos = new List<ImageInfo>();
+          for (int i = 0; i < minorImages.Count(); ++i)
+          {
+            ImageInfo info = new ImageInfo();
+            info.GroupID = (uint)i;
+            info.SetProfilerImage(minorImages[i]);
+            info.ROISizeWidth = majorDeviceInfo.ROISize.X;
+            info.ROISizeHeight = majorDeviceInfo.ROISize.Y;
+            info.ROICenterX = majorDeviceInfo.ROICenter.X;
+            info.ROICenterY = majorDeviceInfo.ROICenter.Y;
+            minorImageInfos.Add(info);
+          }
+          errorStatus = calibInstance.StitchProfilerWidthExpansion(majorImageInfo, minorImageInfos, widthExpansionType, out fusionResult, results, true);
+          if (!errorStatus.IsOK())
+          {
+            PrintError(errorStatus);
+            return -1;
+          }
+          Console.WriteLine("Stitching verification succeeded.\n");
+          Console.WriteLine("\nSave refined calibration files? (y/Y to save): ");
+          option = Console.ReadLine();
+          if ((option == "y" || option == "Y") && !calibInstance.SaveCalibFiles(false, filePath))
+          {
+            Console.WriteLine("Error: Failed to save refined calibration files.\n");
+            return -1;
+          }
+
+          using (Mat mat = WrapImage(fusionResult.CombinedImage.Depth))
+          {
+            CvInvoke.Imwrite(filePath + "./fusionResult.tiff", mat);
+          }
+        }
         return 0;
-      }
 
-      if (string.IsNullOrEmpty(filePath))
-      {
-        if (filePath == null)
-        {
-          Console.WriteLine("The filePath is not set.");
-        }
-        else if (filePath.Length == 0)
-        {
-          Console.WriteLine("The filePath is empty.");
-        }
-        continue;
-      }
-      break;
     }
-
-    bool saveSuccess = calibInstance.SaveCalibFiles(true, filePath);
-    if (!saveSuccess)
-    {
-      Console.WriteLine($"Error: Failed to save calibration files! Please ensure the target folder exists at {filePath} and you have write permissions.");
-      return -1;
-    }
-
-    Console.WriteLine($"Files saved successfully. Path: {filePath}");
-
-
-    // Optional stitching verification
-    Console.WriteLine("\nProceed with stitching verification? (y/Y to continue): ");
-    string option;
-    option = Console.ReadLine();
-
-    if (option == "y" || option == "Y")
-    {
-      FusionResult fusionResult = new FusionResult();
-
-      ImageInfo majorImageInfo = new ImageInfo();
-      majorImageInfo.SetProfilerImage(majorImage);
-
-      var minorImageInfos = new List<ImageInfo>();
-      for (int i = 0; i < minorImages.Count(); ++i)
-      {
-        ImageInfo info = new ImageInfo();
-        info.GroupID = (uint)i;
-        info.SetProfilerImage(minorImages[i]);
-        minorImageInfos.Add(info);
-      }
-      errorStatus = calibInstance.StitchProfilerWidthExpansion(majorImageInfo, minorImageInfos, widthExpansionType, out fusionResult, results, true);
-      if (!errorStatus.IsOK())
-      {
-        PrintError(errorStatus);
-        return -1;
-      }
-      Console.WriteLine("Stitching verification succeeded.\n");
-      Console.WriteLine("\nSave refined calibration files? (y/Y to save): ");
-      option = Console.ReadLine();
-      if ((option == "y" || option == "Y") && !calibInstance.SaveCalibFiles(false, filePath))
-      {
-        Console.WriteLine("Error: Failed to save refined calibration files.\n");
-        return -1;
-      }
-
-      using (Mat mat = WrapImage(fusionResult.CombinedImage.Depth))
-      {
-        CvInvoke.Imwrite(filePath + "./fusionResult.tiff", mat);
-      }
-    }
-    return 0;
-
   }
 }
-

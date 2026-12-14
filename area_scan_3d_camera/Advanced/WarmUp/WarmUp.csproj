@@ -54,10 +54,6 @@
     <Prefer32Bit>true</Prefer32Bit>
   </PropertyGroup>
   <ItemGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
-    <Reference Include="MechEyeApiNet, Version=0.0.0.0, Culture=neutral, processorArchitecture=AMD64">
-      <SpecificVersion>False</SpecificVersion>
-      <HintPath>$(MECHEYE_DIR)\API\dll\net48\MechEyeApiNet.dll</HintPath>
-    </Reference>
     <Reference Include="System" />
     <Reference Include="System.Core" />
     <Reference Include="System.Xml.Linq" />
@@ -68,10 +64,6 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
-    <Reference Include="MechEyeApiNetd, Version=0.0.0.0, Culture=neutral, processorArchitecture=AMD64">
-      <SpecificVersion>False</SpecificVersion>
-      <HintPath>$(MECHEYE_DIR)\API\dll_debug\net48\MechEyeApiNetd.dll</HintPath>
-    </Reference>
     <Reference Include="System" />
     <Reference Include="System.Core" />
     <Reference Include="System.Xml.Linq" />
@@ -90,24 +82,10 @@
   <ItemGroup>
     <Compile Include="WarmUp.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="MechEyeApiNet">
+      <Version>2.7.0</Version>
+    </PackageReference>
+  </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
-  <PropertyGroup>
-    <PostBuildEvent>if $(ConfigurationName) == Debug (
-      xcopy /y /d "$(MECHEYE_DIR)\API\dll_debug\MechEyeApid.dll" "$(SolutionDir)Build_debug\"
-      xcopy /y /d "$(MECHEYE_DIR)\API\dll_debug\net48\MechEyeApiNetd.dll"
-      "$(SolutionDir)Build_debug\"
-      xcopy /y /d "$(MECHEYE_DIR)\API\dll_debug\MechEyeApiWrapperd.dll"
-      "$(SolutionDir)Build_debug\"
-      exit /B 0
-      )
-      if $(ConfigurationName) == Release (
-      xcopy /y /d "$(MECHEYE_DIR)\API\dll\MechEyeApi.dll" "$(SolutionDir)Build\"
-      xcopy /y /d "$(MECHEYE_DIR)\API\dll\net48\MechEyeApiNet.dll" "$(SolutionDir)Build\"
-      xcopy /y /d "$(MECHEYE_DIR)\API\dll\MechEyeApiWrapper.dll" "$(SolutionDir)Build\"
-      exit /B 0
-      )
-
-      echo Unsupported config
-      exit /B 1</PostBuildEvent>
-  </PropertyGroup>
 </Project>

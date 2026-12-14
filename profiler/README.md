@@ -4,6 +4,34 @@ This documentation provides descriptions of Mech-Eye API C# samples for Mech-Eye
 
 If you have any questions or have anything to share, feel free to post on the [Mech-Mind Online Community](https://community.mech-mind.com/). The community also contains a [specific category for development with Mech-Eye SDK](https://community.mech-mind.com/c/mech-eye-sdk-development/19).
 
+## Device Lifetime
+
+Since SDK 2.7.0, `Profiler` and `VirtualProfiler` implement `IDisposable`. Release every owned profiler with `using` or `Dispose()` before the application exits, including after connection failure, an early return, or an exception.
+
+`Disconnect()` closes the connection; it does not destroy the native profiler object. Automatic garbage collection and finalizers do not guarantee cleanup before application exit.
+
+Multi-device connection helpers own devices until they return: failed connections are disposed immediately, and an exception rolls back all devices not yet returned. The caller owns and must dispose every device in the returned list.
+
+```csharp
+var profiler = new Profiler();
+using (profiler)
+{
+    try
+    {
+        if (!Utils.FindAndConnect(ref profiler))
+            return;
+
+        // Use the profiler here.
+    }
+    finally
+    {
+        profiler.Disconnect();
+    }
+} // Dispose runs here on normal return or an exception.
+```
+
+Finish acquisition, callback handling and application tasks before releasing the device. Do not use a disposed device. For multiple profilers, dispose each returned device in a `finally` block and wait for asynchronous work before leaving the application entry point.
+
 ## Sample List
 
 Samples are divided into the following categories: **Basic**, **Advanced**, **Util**, and **Calibration**.

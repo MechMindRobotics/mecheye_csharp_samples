@@ -1,10 +1,10 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
     <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
     <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
-    <ProjectGuid>{9B8EB0FF-39DF-4004-9473-DFEE998D1BB8}</ProjectGuid>
+    <ProjectGuid>{B3F7A2C1-4D8E-4F9A-B1C2-3D4E5F6A7B8C}</ProjectGuid>
     <OutputType>Exe</OutputType>
     <RootNamespace>MoveDirVecCalibration</RootNamespace>
     <AssemblyName>MoveDirVecCalibration</AssemblyName>
@@ -81,7 +81,7 @@
       <Version>4.7.0.5276</Version>
     </PackageReference>
     <PackageReference Include="MechEyeApiNet">
-      <Version>2.6.0</Version>
+      <Version>2.7.0</Version>
     </PackageReference>
   </ItemGroup>
   <ItemGroup>

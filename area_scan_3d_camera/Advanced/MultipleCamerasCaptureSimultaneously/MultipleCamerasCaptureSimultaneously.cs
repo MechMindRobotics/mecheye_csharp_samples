@@ -11,40 +11,48 @@ class MultipleCamerasCaptureSimultaneously
 {
     static int Main()
     {
-        MultipleCamerasCaptureSimultaneouslyImpl();
+        MultipleCamerasCaptureSimultaneouslyImpl().GetAwaiter().GetResult();
         Console.WriteLine("Press any key to exit ...");
         Console.ReadKey();
         return 0;
     }
 
-    static async void MultipleCamerasCaptureSimultaneouslyImpl()
+    static async Task MultipleCamerasCaptureSimultaneouslyImpl()
     {
         var cameraList = Utils.FindAndConnectMultiCamera();
-
-        if (cameraList.Count == 0)
+        try
         {
-            Console.WriteLine("No cameras connected.");
-            return;
-        }
 
-        if (!Utils.ConfirmCapture3D())
+            if (cameraList.Count == 0)
+            {
+                Console.WriteLine("No cameras connected.");
+                return;
+            }
+
+            if (!Utils.ConfirmCapture3D())
+            {
+                foreach (var camera in cameraList)
+                    camera.Disconnect();
+                return;
+            }
+
+            List<Task> tasks = new List<Task>();
+            foreach (var camera in cameraList)
+            {
+                tasks.Add(Capture(camera));
+            }
+
+            await Task.WhenAll(tasks);
+
+            foreach (Camera camera in cameraList)
+            {
+                camera.Disconnect();
+            }
+        }
+        finally
         {
             foreach (var camera in cameraList)
-                camera.Disconnect();
-            return;
-        }
-
-        List<Task> tasks = new List<Task>();
-        foreach (var camera in cameraList)
-        {
-            tasks.Add(Capture(camera));
-        }
-
-        await Task.WhenAll(tasks);
-
-        foreach (Camera camera in cameraList)
-        {
-            camera.Disconnect();
+                camera.Dispose();
         }
     }
 

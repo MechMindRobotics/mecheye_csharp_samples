@@ -33,12 +33,12 @@ class ProfileAlignment
         mut.ReleaseMutex();
     }
 
-    private static bool AcquireProfileDataUsingCallback(Profiler profiler, ref ProfileBatch profileBatch, bool isSoftwareTrigger)
+    private static bool AcquireProfileDataUsingCallback(Profiler profiler, ProfilerType profilerType, ref ProfileBatch profileBatch, bool isSoftwareTrigger)
     {
         profileBatch.Clear();
 
-        // Set a large value for CallbackRetrievalTimeout
-        Utils.ShowError(profiler.CurrentUserSet().SetIntValue(MMind.Eye.ScanSettings.CallbackRetrievalTimeout.Name, 60000));
+        if (!Utils.TrySetCallbackRetrievalTimeout(profiler.CurrentUserSet(), profilerType, 60000))
+            return false;
 
         // Register the callback function
         GCHandle handle = GCHandle.Alloc(profileBatch);
@@ -53,6 +53,12 @@ class ProfileAlignment
         // Call the startAcquisition to take the laser profiler into the data acquisition status
         // Start data acquisition
         Console.WriteLine("Start data acquisition!");
+        {
+            var _pt = new ProfilerType();
+            profiler.GetProfilerType(ref _pt);
+            if (Utils.IsAioProfiler(_pt))
+                profiler.CurrentUserSet().SetEnumValue("WorkMode", "ScanMode");
+        }
         status = profiler.StartAcquisition();
         if (!status.IsOK())
         {
@@ -109,62 +115,66 @@ class ProfileAlignment
     static int Main()
     {
         var profiler = new Profiler();
-        if (!Utils.FindAndConnect(ref profiler))
+        using (profiler)
         {
-            Console.ReadKey();
-            return -1;
-        }
+            if (!Utils.FindAndConnect(ref profiler))
+            {
+                Console.ReadKey();
+                return -1;
+            }
 
-        if (!Utils.ConfirmCapture())
-        {
+            if (!Utils.ConfirmCapture())
+            {
+                profiler.Disconnect();
+                Console.ReadKey();
+                return 0;
+            }
+
+            var userSet = profiler.CurrentUserSet();
+            var profilerType = new ProfilerType();
+            profiler.GetProfilerType(ref profilerType);
+
+            if (!Utils.TryGetProfilerDimensions(userSet, profilerType, out int dataWidth, out int captureLineCount))
+                return -1;
+
+            var paramsInfo = Utils.GetProfilerParams(profilerType);
+
+            // Enable the Z-axis profile alignment function
+            Utils.ShowError(userSet.SetBoolValue(paramsInfo.EnableXAxisAlignmentParameterName, true));
+            // Enable the X-axis profile alignment function
+            Utils.ShowError(userSet.SetBoolValue(paramsInfo.EnableZAxisAlignmentParameterName, true));
+
+            // Define a ProfileBatch object to store the profile data
+            var profileBatch = new ProfileBatch((ulong)dataWidth);
+
+            if (!Utils.TryGetProfilerTriggerSource(userSet, profilerType, out int dataAcquisitionTriggerSource))
+                return -1;
+            bool isSoftwareTrigger = dataAcquisitionTriggerSource == 0;
+
+            if (!Utils.TrySetCallbackRetrievalTimeout(userSet, profilerType, 60000))
+                return -1;
+
+            // Acquire the profile data using the callback function
+            if (!AcquireProfileDataUsingCallback(profiler, profilerType, ref profileBatch, isSoftwareTrigger))
+                return -1;
+
+            if (profileBatch.CheckFlag(ProfileBatch.BatchFlag.Incomplete))
+                Console.WriteLine("Part of the batch's data is lost, the number of valid profiles is: {0}", profileBatch.ValidHeight());
+
+            Console.WriteLine("Save the depth map and the intensity image.");
+            SaveMap(profileBatch, "Depth.tiff");
+            profileBatch.GetIntensityImage().Save("Intensity.png");
+
+            // Uncomment the following line to save a virtual device file using the ProfileBatch profileBatch
+            // acquired.
+            // Utils.ShowError(profiler.SaveVirtualDeviceFile(ref profileBatch, "test.mraw"));
+
+            // Disconnect from the laser profiler
             profiler.Disconnect();
+            Console.WriteLine("Disconnected from the profiler successfully.");
+            Console.WriteLine("Press any key to exit ...");
             Console.ReadKey();
             return 0;
         }
-
-        var userSet = profiler.CurrentUserSet();
-
-        int dataWidth = 0;
-        // Get the number of data points in each profile
-        Utils.ShowError(userSet.GetIntValue(MMind.Eye.ScanSettings.DataPointsPerProfile.Name,
-                                             ref dataWidth));
-        int captureLineCount = 0;
-        // Get the current value of the "Scan Line Count" parameter
-        userSet.GetIntValue(MMind.Eye.ScanSettings.ScanLineCount.Name,
-                                   ref captureLineCount);
-
-        // Enable the Z-axis profile alignment function
-        userSet.SetBoolValue(MMind.Eye.ProfileAlignment.EnableXAxisAlignment.Name, true);
-        // Enable the X-axis profile alignment function
-        userSet.SetBoolValue(MMind.Eye.ProfileAlignment.EnableZAxisAlignment.Name, true);
-
-        // Define a ProfileBatch object to store the profile data
-        var profileBatch = new ProfileBatch((ulong)dataWidth);
-
-        int dataAcquisitionTriggerSource = 0;
-        Utils.ShowError(userSet.GetEnumValue(MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Name, ref dataAcquisitionTriggerSource));
-        bool isSoftwareTrigger = dataAcquisitionTriggerSource == (int)MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Value.Software;
-
-        // Acquire the profile data using the callback function
-        if (!AcquireProfileDataUsingCallback(profiler, ref profileBatch, isSoftwareTrigger))
-            return -1;
-
-        if (profileBatch.CheckFlag(ProfileBatch.BatchFlag.Incomplete))
-            Console.WriteLine("Part of the batch's data is lost, the number of valid profiles is: {0}", profileBatch.ValidHeight());
-
-        Console.WriteLine("Save the depth map and the intensity image.");
-        SaveMap(profileBatch, "Depth.tiff");
-        profileBatch.GetIntensityImage().Save("Intensity.png");
-
-        // Uncomment the following line to save a virtual device file using the ProfileBatch profileBatch
-        // acquired.
-        // Utils.ShowError(profiler.SaveVirtualDeviceFile(ref profileBatch, "test.mraw"));
-
-        // Disconnect from the laser profiler
-        profiler.Disconnect();
-        Console.WriteLine("Disconnected from the profiler successfully.");
-        Console.WriteLine("Press any key to exit ...");
-        Console.ReadKey();
-        return 0;
     }
 }

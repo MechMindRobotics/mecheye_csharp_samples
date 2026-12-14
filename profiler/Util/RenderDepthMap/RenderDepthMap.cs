@@ -1,5 +1,5 @@
 ﻿/*
-With this sample, you can obtain and save the depth map rendered with the jet color scheme.
+With this sample, you can obtain and save the depth map rendered with the jet color scheme (red for large depth values, blue for small depth values).
 */
 
 using System;
@@ -31,12 +31,12 @@ class RenderDepthMap
         mut.ReleaseMutex();
     }
 
-    private static bool AcquireProfileDataUsingCallback(Profiler profiler, ref ProfileBatch profileBatch, bool isSoftwareTrigger)
+    private static bool AcquireProfileDataUsingCallback(Profiler profiler, ProfilerType profilerType, ref ProfileBatch profileBatch, bool isSoftwareTrigger)
     {
         profileBatch.Clear();
 
-        // Set a large value for CallbackRetrievalTimeout
-        Utils.ShowError(profiler.CurrentUserSet().SetIntValue(MMind.Eye.ScanSettings.CallbackRetrievalTimeout.Name, 60000));
+        if (!Utils.TrySetCallbackRetrievalTimeout(profiler.CurrentUserSet(), profilerType, 60000))
+            return false;
 
         // Register the callback function
         GCHandle handle = GCHandle.Alloc(profileBatch);
@@ -51,6 +51,12 @@ class RenderDepthMap
         // Call the startAcquisition to take the laser profiler into the data acquisition status
         // Start data acquisition
         Console.WriteLine("Start data acquisition!");
+        {
+            var _pt = new ProfilerType();
+            profiler.GetProfilerType(ref _pt);
+            if (Utils.IsAioProfiler(_pt))
+                profiler.CurrentUserSet().SetEnumValue("WorkMode", "ScanMode");
+        }
         status = profiler.StartAcquisition();
         if (!status.IsOK())
         {
@@ -136,8 +142,8 @@ class RenderDepthMap
         }
         else
         {
-            double alpha = 255.0 / (minDepthValue - maxDepthValue);
-            double beta = ((maxDepthValue * 255.0) / (maxDepthValue - minDepthValue)) + 1;
+            double alpha = 255.0 / (maxDepthValue - minDepthValue);
+            double beta = -(minDepthValue * 255.0) / (maxDepthValue - minDepthValue) + 1;
             depth.ConvertTo(depth8U, DepthType.Cv8U, alpha, beta);
         }
 
@@ -174,55 +180,56 @@ class RenderDepthMap
     static int Main()
     {
         var profiler = new Profiler();
-        if (!Utils.FindAndConnect(ref profiler))
+        using (profiler)
         {
-            Console.ReadKey();
-            return -1;
-        }
+            if (!Utils.FindAndConnect(ref profiler))
+            {
+                Console.ReadKey();
+                return -1;
+            }
 
-        if (!Utils.ConfirmCapture())
-        {
+            if (!Utils.ConfirmCapture())
+            {
+                profiler.Disconnect();
+                Console.ReadKey();
+                return 0;
+            }
+
+            var userSet = profiler.CurrentUserSet();
+            var profilerType = new ProfilerType();
+            profiler.GetProfilerType(ref profilerType);
+
+            if (!Utils.TryGetProfilerDimensions(userSet, profilerType, out int dataWidth, out int captureLineCount))
+                return -1;
+
+            // Define a ProfileBatch object to store the profile data
+            var profileBatch = new ProfileBatch((ulong)dataWidth);
+
+            if (!Utils.TryGetProfilerTriggerSource(userSet, profilerType, out int dataAcquisitionTriggerSource))
+                return -1;
+            bool isSoftwareTrigger = dataAcquisitionTriggerSource == 0;
+
+            if (!Utils.TrySetCallbackRetrievalTimeout(userSet, profilerType, 60000))
+                return -1;
+
+            if (!AcquireProfileDataUsingCallback(profiler, profilerType, ref profileBatch, isSoftwareTrigger))
+                return -1;
+
+            Console.WriteLine("Save the depth map and the intensity image.");
+            SaveDepthMap(profileBatch, "Depth.tiff");
+            SaveRenderedDepthMap(profileBatch, "RenderedDepthMap.tiff");
+            profileBatch.GetIntensityImage().Save("Intensity.png");
+
+            // Uncomment the following line to save a virtual device file using the ProfileBatch profileBatch
+            // acquired.
+            // Utils.ShowError(profiler.SaveVirtualDeviceFile(ref profileBatch, "test.mraw"));
+
+            // Disconnect from the laser profiler
             profiler.Disconnect();
+            Console.WriteLine("Disconnected from the profiler successfully.");
+            Console.WriteLine("Press any key to exit ...");
             Console.ReadKey();
             return 0;
         }
-
-        var userSet = profiler.CurrentUserSet();
-
-        int dataWidth = 0;
-        // Get the number of data points in each profile
-        Utils.ShowError(userSet.GetIntValue(MMind.Eye.ScanSettings.DataPointsPerProfile.Name,
-                                             ref dataWidth));
-        int captureLineCount = 0;
-        // Get the current value of the "Scan Line Count" parameter
-        userSet.GetIntValue(MMind.Eye.ScanSettings.ScanLineCount.Name,
-                                   ref captureLineCount);
-
-        // Define a ProfileBatch object to store the profile data
-        var profileBatch = new ProfileBatch((ulong)dataWidth);
-
-        int dataAcquisitionTriggerSource = 0;
-        Utils.ShowError(userSet.GetEnumValue(MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Name, ref dataAcquisitionTriggerSource));
-        bool isSoftwareTrigger = dataAcquisitionTriggerSource == (int)MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Value.Software;
-
-        // // Acquire the profile data using the callback function
-        if (!AcquireProfileDataUsingCallback(profiler, ref profileBatch, isSoftwareTrigger))
-            return -1;
-
-        Console.WriteLine("Save the depth map and the intensity image.");
-        SaveDepthMap(profileBatch, "Depth.tiff");
-        SaveRenderedDepthMap(profileBatch, "RenderedDepthMap.tiff");
-        profileBatch.GetIntensityImage().Save("Intensity.png");
-
-        // Uncomment the following line to save a virtual device file using the ProfileBatch profileBatch
-        // acquired.
-        // Utils.ShowError(profiler.SaveVirtualDeviceFile(ref profileBatch, "test.mraw"));
-
-        // Disconnect from the laser profiler
-        profiler.Disconnect();
-        Console.WriteLine("Disconnected from the profiler successfully.");
-        Console.WriteLine("Press any key to exit ...");
-        Console.ReadKey();
-        return 0;
     }
 }

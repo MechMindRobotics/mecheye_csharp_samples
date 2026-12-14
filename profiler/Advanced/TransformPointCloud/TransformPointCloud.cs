@@ -13,12 +13,98 @@ using System.Text;
 
 class TransformPointCloud
 {
+    private static void AcquisitionCallback(ref ProfileBatch batch, IntPtr pUser)
+    {
+        if (!batch.GetErrorStatus().IsOK())
+        {
+            Console.WriteLine("Error occurred during data acquisition");
+            Utils.ShowError(batch.GetErrorStatus());
+        }
+
+        var handle = GCHandle.FromIntPtr(pUser);
+        var outputBatch = handle.Target as ProfileBatch;
+        lock (outputBatch)
+        {
+            outputBatch.Append(batch);
+        }
+    }
+
+    private static bool AcquireProfileDataUsingCallback(Profiler profiler, ProfilerType profilerType,
+                                                        ref ProfileBatch profileBatch,
+                                                        bool isSoftwareTrigger)
+    {
+        profileBatch.Clear();
+
+        if (!Utils.TrySetCallbackRetrievalTimeout(profiler.CurrentUserSet(), profilerType, 60000))
+            return false;
+
+        var handle = GCHandle.Alloc(profileBatch);
+        try
+        {
+            var status = profiler.RegisterAcquisitionCallback(AcquisitionCallback, (IntPtr)handle);
+            if (!status.IsOK())
+            {
+                Utils.ShowError(status);
+                return false;
+            }
+
+            Console.WriteLine("Start data acquisition!");
+            {
+                var _pt = new ProfilerType();
+                profiler.GetProfilerType(ref _pt);
+                if (Utils.IsAioProfiler(_pt))
+                    profiler.CurrentUserSet().SetEnumValue("WorkMode", "ScanMode");
+            }
+            status = profiler.StartAcquisition();
+            if (!status.IsOK())
+            {
+                Utils.ShowError(status);
+                return false;
+            }
+
+            if (isSoftwareTrigger)
+            {
+                status = profiler.TriggerSoftware();
+                if (!status.IsOK())
+                {
+                    Utils.ShowError(status);
+                    return false;
+                }
+            }
+
+            while (true)
+            {
+                lock (profileBatch)
+                {
+                    if (profileBatch.Height() != 0)
+                        break;
+                }
+                Thread.Sleep(500);
+            }
+
+            Console.WriteLine("Stop data acquisition.");
+            status = profiler.StopAcquisition();
+            if (!status.IsOK())
+                Utils.ShowError(status);
+            return status.IsOK();
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
 
     private static bool AcquireProfileData(Profiler profiler, ProfileBatch totalBatch, int captureLineCount, int dataWidth, bool isSoftwareTrigger)
     {
         /* Call startAcquisition() to enter the laser profiler into the acquisition ready status, and
         then call triggerSoftware() to start the data acquisition (triggered by software).*/
         Console.WriteLine("Start data acquisition.");
+        {
+            var _pt = new ProfilerType();
+            profiler.GetProfilerType(ref _pt);
+            if (Utils.IsAioProfiler(_pt))
+                profiler.CurrentUserSet().SetEnumValue("WorkMode", "ScanMode");
+        }
         var status = profiler.StartAcquisition();
         if (!status.IsOK())
         {
@@ -64,58 +150,32 @@ class TransformPointCloud
     }
 
 
-    private static void SetParameters(UserSet userSet)
+    private static void SetParameters(UserSet userSet, ProfilerType profilerType)
     {
+        var paramsInfo = Utils.GetProfilerParams(profilerType);
+
         // Set the "Data Acquisition Trigger Source" parameter to "Software"
-        Utils.ShowError(userSet.SetEnumValue(
-            MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Name,
-            (int)MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Value.Software));
+        Utils.ShowError(userSet.SetEnumValue(paramsInfo.TriggerSourceParameterName, "Software"));
 
         // Set the "Line Scan Trigger Source" parameter to "Fixed rate"
-        Utils.ShowError(userSet.SetEnumValue(
-             MMind.Eye.TriggerSettings.LineScanTriggerSource.Name,
-             (int)(MMind.Eye.TriggerSettings.LineScanTriggerSource.Value.FixedRate)));
+        Utils.ShowError(userSet.SetEnumValue(paramsInfo.LineScanTriggerSourceParameterName, "FixedRate"));
+
+        // Set the fixed-rate scan speed to 1000 Hz
+        Utils.ShowError(userSet.SetFloatValue(paramsInfo.LineTriggerRateParameterName, 1000));
 
         // Set the "Scan Line Count" parameter (the number of lines to be scanned) to 1600
-        Utils.ShowError(
-            userSet.SetIntValue(MMind.Eye.ScanSettings.ScanLineCount.Name, 1600));
-        // Set the "Travel Speed" parameter to 100 mm/s. This value is used to calculate the
-        // Y-axis resolution and scan distance when line scan is triggered at a fixed rate.
-        Utils.ShowError(
-            userSet.SetFloatValue(MMind.Eye.TriggerSettings.TravelSpeed.Name, 100.0));
+        Utils.ShowError(userSet.SetIntValue(paramsInfo.LineCountParameterName, 1600));
     }
 
     /// Convert the profile data to an untextured point cloud in the custom reference frame and save it
     /// to a PLY file.
-    private static void ConvertBatchToPointCloudWithTransformation(ProfileBatch batch, UserSet userSet, FrameTransformation coordTransformation)
+    private static void ConvertBatchToPointCloudWithTransformation(ProfileBatch batch, UserSet userSet, ProfilerType profilerType, FrameTransformation coordTransformation)
     {
         if (batch.IsEmpty())
             return;
 
-        // Get the X-axis resolution
-        double xResolution = 0;
-        var status = userSet.GetFloatValue(MMind.Eye.PointCloudResolutions.XAxisResolution.Name, ref xResolution);
-        if (!status.IsOK())
-        {
-            Utils.ShowError(status);
+        if (!Utils.TryGetProfilerResolution(userSet, profilerType, out double xResolution, out double yResolution))
             return;
-        }
-
-        double yResolution = 0;
-        status = userSet.GetFloatValue(MMind.Eye.PointCloudResolutions.YResolution.Name, ref yResolution);
-        if (!status.IsOK())
-        {
-            Utils.ShowError(status);
-            return;
-        }
-        double scanDistance = 0;
-        status = userSet.GetFloatValue(MMind.Eye.ScanSettings.ScanDistance.Name, ref scanDistance);
-        if (!status.IsOK())
-        {
-            Utils.ShowError(status);
-            return;
-        }
-        Console.WriteLine($"Current Y-axis resolution: {yResolution} um, scan distance: {scanDistance} um.");
         // Uncomment the following lines for custom Y Unit
         // // Prompt to enter the desired encoder resolution, which is the travel distance corresponding to
         // // one quadrature signal.
@@ -128,22 +188,8 @@ class TransformPointCloud
         //     Console.WriteLine("Input invalid! Please enter the desired encoder resolution (integer, unit: μm, min: 1, max: 65535): ");
         // }
 
-        int lineScanTriggerSource = 0;
-        status = userSet.GetEnumValue(MMind.Eye.TriggerSettings.LineScanTriggerSource.Name, ref lineScanTriggerSource);
-        if (!status.IsOK())
-        {
-            Utils.ShowError(status);
+        if (!Utils.TryGetProfilerTriggerInfo(userSet, profilerType, out bool useEncoderValues, out int triggerInterval))
             return;
-        }
-        bool useEncoderValues = lineScanTriggerSource == (int)MMind.Eye.TriggerSettings.LineScanTriggerSource.Value.Encoder;
-
-        int triggerInterval = 0;
-        status = userSet.GetIntValue(MMind.Eye.TriggerSettings.EncoderTriggerInterval.Name, ref triggerInterval);
-        if (!status.IsOK())
-        {
-            Utils.ShowError(status);
-            return;
-        }
 
         Console.WriteLine("Save the transformed point cloud.");
         var transformedPointCloud = PointCloudTransformationForProfiler.TransformPointCloud(coordTransformation, batch.GetUntexturedPointCloud(xResolution, yResolution, useEncoderValues, triggerInterval));
@@ -154,62 +200,71 @@ class TransformPointCloud
     static int Main()
     {
         var profiler = new Profiler();
-        if (!Utils.FindAndConnect(ref profiler))
+        using (profiler)
         {
-            Console.ReadKey();
-            return -1;
-        }
+            if (!Utils.FindAndConnect(ref profiler))
+            {
+                Console.ReadKey();
+                return -1;
+            }
 
-        if (!Utils.ConfirmCapture())
-        {
+            if (!Utils.ConfirmCapture())
+            {
+                profiler.Disconnect();
+                Console.ReadKey();
+                return 0;
+            }
+
+            var userSet = profiler.CurrentUserSet();
+            var profilerType = new ProfilerType();
+            profiler.GetProfilerType(ref profilerType);
+            SetParameters(userSet, profilerType);
+
+            if (!Utils.TryGetProfilerDimensions(userSet, profilerType, out int dataWidth, out int captureLineCount))
+                return -1;
+
+            // Define a ProfileBatch object to store the profile data
+            var profileBatch = new ProfileBatch((ulong)dataWidth);
+
+            if (!Utils.TryGetProfilerTriggerSource(userSet, profilerType, out int dataAcquisitionTriggerSource))
+                return -1;
+            bool isSoftwareTrigger = dataAcquisitionTriggerSource == 0;
+
+            if (!Utils.TrySetCallbackRetrievalTimeout(userSet, profilerType, 60000))
+                return -1;
+
+            if (Utils.IsSplitProfiler(profilerType))
+            {
+                if (!AcquireProfileData(profiler, profileBatch, captureLineCount, dataWidth, isSoftwareTrigger))
+                    return -1;
+            }
+            else
+            {
+                if (!AcquireProfileDataUsingCallback(profiler, profilerType, ref profileBatch, isSoftwareTrigger))
+                    return -1;
+            }
+
+            if (profileBatch.CheckFlag(ProfileBatch.BatchFlag.Incomplete))
+                Console.WriteLine("Part of the batch's data is lost, the number of valid profiles is: {0}", profileBatch.ValidHeight());
+            // Obtain the rigid body transformation from the camera reference frame to the custom reference
+            // frame
+            // The custom reference frame can be adjusted using the "Custom Reference Frame" tool in
+            // Mech - Eye Viewer.The rigid body transformations are automatically calculated after the
+            // settings in this tool have been applied
+            var coordinateTransformation = PointCloudTransformationForProfiler.GetTransformationParams(profiler);
+            if (!coordinateTransformation.IsValid())
+            {
+                Console.WriteLine("Transformation parameters are not set. Please configure the transformation parameters using the custom coordinate system tool in the client.");
+            }
+            // Transform the reference frame, generate the untextured point cloud, and save the point cloud
+            ConvertBatchToPointCloudWithTransformation(profileBatch, userSet, profilerType, coordinateTransformation);
+
+            // Disconnect from the laser profiler
             profiler.Disconnect();
+            Console.WriteLine("Disconnected from the profiler successfully.");
+            Console.WriteLine("Press any key to exit ...");
             Console.ReadKey();
             return 0;
         }
-
-        var userSet = profiler.CurrentUserSet();
-        SetParameters(userSet);
-
-        int dataWidth = 0;
-        // Get the number of data points in each profile
-        Utils.ShowError(userSet.GetIntValue(MMind.Eye.ScanSettings.DataPointsPerProfile.Name,
-                                             ref dataWidth));
-        int captureLineCount = 0;
-        // Get the current value of the "Scan Line Count" parameter
-        userSet.GetIntValue(MMind.Eye.ScanSettings.ScanLineCount.Name,
-                                   ref captureLineCount);
-
-        // Define a ProfileBatch object to store the profile data
-        var profileBatch = new ProfileBatch((ulong)dataWidth);
-
-        int dataAcquisitionTriggerSource = 0;
-        Utils.ShowError(userSet.GetEnumValue(MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Name, ref dataAcquisitionTriggerSource));
-        bool isSoftwareTrigger = dataAcquisitionTriggerSource == (int)MMind.Eye.TriggerSettings.DataAcquisitionTriggerSource.Value.Software;
-
-        // Acquire profile data without using callback
-        if (!AcquireProfileData(profiler, profileBatch, captureLineCount, dataWidth, isSoftwareTrigger))
-            return -1;
-
-        if (profileBatch.CheckFlag(ProfileBatch.BatchFlag.Incomplete))
-            Console.WriteLine("Part of the batch's data is lost, the number of valid profiles is: {0}", profileBatch.ValidHeight());
-        // Obtain the rigid body transformation from the camera reference frame to the custom reference
-        // frame
-        // The custom reference frame can be adjusted using the "Custom Reference Frame" tool in
-        // Mech - Eye Viewer.The rigid body transformations are automatically calculated after the
-        // settings in this tool have been applied
-        var coordinateTransformation = PointCloudTransformationForProfiler.GetTransformationParams(profiler);
-        if (!coordinateTransformation.IsValid())
-        {
-            Console.WriteLine("Transformation parameters are not set. Please configure the transformation parameters using the custom coordinate system tool in the client.");
-        }
-        // Transform the reference frame, generate the untextured point cloud, and save the point cloud
-        ConvertBatchToPointCloudWithTransformation(profileBatch, userSet, coordinateTransformation);
-
-        // Disconnect from the laser profiler
-        profiler.Disconnect();
-        Console.WriteLine("Disconnected from the profiler successfully.");
-        Console.WriteLine("Press any key to exit ...");
-        Console.ReadKey();
-        return 0;
     }
 }
