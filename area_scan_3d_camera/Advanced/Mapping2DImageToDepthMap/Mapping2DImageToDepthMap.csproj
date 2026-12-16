@@ -81,8 +81,11 @@
     <None Include="App.config" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Emgu.CV">
+      <Version>[4.9.0.5494]</Version>
+    </PackageReference>
     <PackageReference Include="Emgu.CV.runtime.windows">
-      <Version>4.5.5.4823</Version>
+      <Version>[4.9.0.5494]</Version>
     </PackageReference>
   </ItemGroup>
   <ItemGroup>

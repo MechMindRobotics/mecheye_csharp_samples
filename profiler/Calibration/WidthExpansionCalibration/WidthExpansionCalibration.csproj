@@ -77,8 +77,11 @@
     <None Include="App.config" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Emgu.CV">
+      <Version>[4.9.0.5494]</Version>
+    </PackageReference>
     <PackageReference Include="Emgu.CV.runtime.windows">
-      <Version>4.7.0.5276</Version>
+      <Version>[4.9.0.5494]</Version>
     </PackageReference>
     <PackageReference Include="MechEyeApiNet">
       <Version>2.7.0</Version>

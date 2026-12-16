@@ -41,7 +41,7 @@ Samples are divided into the following categories: **Basic**, **Advanced**, **Ut
 * **Util** samples: Obtain profiler information and set common parameters.
 * **Calibration** samples: perform multi profiler calibration through {product-eye-api}.
 
-The samples marked with `(OpenCV)` require [Emgu.CV.runtime.windows](https://www.nuget.org/packages/Emgu.CV.runtime.windows/) to be installed via NuGet.
+The projects for samples marked with `(OpenCV)` pin both [Emgu.CV](https://www.nuget.org/packages/Emgu.CV/4.9.0.5494) and [Emgu.CV.runtime.windows](https://www.nuget.org/packages/Emgu.CV.runtime.windows/4.9.0.5494) to version 4.9.0.5494. Restore the NuGet packages using the project references.
 
 * **Basic**
   * [TriggerWithSoftwareAndFixedRate](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/profiler/Basic/TriggerWithSoftwareAndFixedRate) `(OpenCV)`  
@@ -108,7 +108,7 @@ Please download and install the required software listed below.
   >* Individual component: **.NET Framework 4.8 targeting pack**  
   > Caution: C# Mech-Eye API is developed based on .NET Framework 4.8. If .NET Framework 4.8 is not installed, the samples cannot be built.
 
-* Emgu CV: The samples marked with `(OpenCV)` contains functions that depend on the OpenCV software libraries. Therefore, Emgu CV (the .NET wrapper for OpenCV) must be installed through NuGet Package Manager in Visual Studio. For detailed instructions, refer to [the guide provided by Microsoft](https://learn.microsoft.com/en-us/nuget/consume-packages/install-use-packages-visual-studio).
+* Emgu CV: The samples marked with `(OpenCV)` contains functions that depend on the OpenCV software libraries. Restore the pinned Emgu CV packages through NuGet in Visual Studio. For detailed instructions, refer to [the guide provided by Microsoft](https://learn.microsoft.com/en-us/nuget/consume-packages/install-use-packages-visual-studio).
 
 ### Instructions
 

@@ -39,7 +39,7 @@ Samples are divided into the following categories: **Basic** and **Util**.
 * **Basic** samples: Connect to the line scanner and acquire data.
 * **Util** samples: Obtain line scanner information and manage user sets.
 
-The samples marked with `(OpenCV)` require [Emgu.CV.runtime.windows](https://www.nuget.org/packages/Emgu.CV.runtime.windows/) to be installed via NuGet.
+The projects for samples marked with `(OpenCV)` pin both [Emgu.CV](https://www.nuget.org/packages/Emgu.CV/4.9.0.5494) and [Emgu.CV.runtime.windows](https://www.nuget.org/packages/Emgu.CV.runtime.windows/4.9.0.5494) to version 4.9.0.5494. Restore the NuGet packages using the project references.
 
 * **Basic**
   * [ConnectToLineScanner](https://github.com/MechMindRobotics/mecheye_csharp_samples/tree/master/stereo_profiler/Basic/ConnectToLineScanner)  
@@ -68,7 +68,7 @@ The samples marked with `(OpenCV)` require [Emgu.CV.runtime.windows](https://www
 
 ## Build the Samples
 
-All samples are collected in the solution file **MechEyeCSharpSamples.sln**. Open the solution with Visual Studio 2019 or later, restore the NuGet packages ([MechEyeApiNet](https://www.nuget.org/packages/MechEyeApiNet) and, for the `(OpenCV)` samples, Emgu.CV.runtime.windows), and then build the solution.
+All samples are collected in the solution file **MechEyeCSharpSamples.sln**. Open the solution with Visual Studio 2019 or later, restore the NuGet packages ([MechEyeApiNet](https://www.nuget.org/packages/MechEyeApiNet) and the pinned Emgu CV packages for the `(OpenCV)` samples), and then build the solution.
 
 > Note: The LineScanner API requires MechEyeApiNet 2.6.0 or later.
 
